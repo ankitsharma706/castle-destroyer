@@ -10,6 +10,10 @@
   --muted-bronze: #B9A47A;
   --obsidian: #101714;
   --silver-mist: #D3DED6;
+  --health-normal: #739B76;
+  --health-damaged: #B9A47A;
+  --health-critical: #C28D52;
+  --health-destroyed: #A94B43;
 }
 
 @layer base {

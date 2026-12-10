@@ -4,8 +4,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
 import { ASSET_MANIFEST } from '../assets/manifest';
-import { ChapterDefinition } from '../data/campaign';
+import { ChapterDefinition } from '../data/chapters';
 import { MATERIALS } from '../data/materials';
+import { WALL_TYPES } from '../data/walls';
 
 interface Castle3DViewerProps {
   chapter: ChapterDefinition;
@@ -312,7 +313,7 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
     chapter.blocks.forEach((bp, idx) => {
       const w = Math.max(0.45, bp.w * scale3D);
       const h = Math.max(0.42, bp.h * scale3D);
-      const d = bp.role === 'tower' || bp.shape === 'roof' ? Math.max(2.1, w * 0.95) : Math.max(1.55, w * 0.65);
+      const d = bp.role === 'tower' || bp.role === 'main_tower' || bp.shape === 'roof' ? Math.max(2.1, w * 0.95) : Math.max(1.55, w * 0.65);
 
       const x = bp.dx * scale3D;
       const baseY = bp.bottomY * scale3D + h / 2;
@@ -321,7 +322,8 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
       const partGroup = new THREE.Group();
       partGroup.position.set(x, baseY, (bp.z ?? 0) * scale3D);
 
-      const mat = matMap.get(bp.material) ?? terrainMat;
+      const matId = bp.material ?? WALL_TYPES[bp.wallType].material;
+      const mat = matMap.get(matId) ?? terrainMat;
 
       if (bp.shape === 'roof') {
         const coneGeo = new THREE.ConeGeometry(Math.max(w, d) * 0.68, h * 1.15, 4);
@@ -345,7 +347,7 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
         disposables.push(boxGeo);
 
         // Secondary architectural detailing: stone coping trim or battlements on towers/walls
-        if (bp.role === 'tower' || bp.role === 'wall') {
+        if (bp.role === 'tower' || bp.role === 'main_tower' || bp.role === 'wall' || bp.role === 'battlement') {
           const merlonGeo = new THREE.BoxGeometry(w * 0.24, 0.24, d * 0.24);
           disposables.push(merlonGeo);
           [-w * 0.34, w * 0.34].forEach((mx) => {

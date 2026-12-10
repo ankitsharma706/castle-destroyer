@@ -1,9 +1,29 @@
 import Matter from 'matter-js';
-import { ASSET_MANIFEST, getChapterBackdrop } from '../assets/manifest';
+import { getChapterBackdrop } from '../assets/manifest';
 import { soundEngine } from '../audio/soundEngine';
-import { ChapterDefinition } from '../data/campaign';
+import { ChapterDefinition } from '../data/chapters';
+import { LAUNCHERS, LauncherId } from '../data/launchers';
 import { MATERIALS, MaterialId } from '../data/materials';
 import { PROJECTILES, PROJECTILE_ORDER, ProjectileId } from '../data/projectiles';
+import {
+  COLLISION_DAMAGE_CONFIG,
+  calculateCollisionDamage,
+} from '../game/physics/collisionDamage';
+import {
+  buildCastleAssembly,
+  DecorativeBanner,
+} from '../game/structures/castleFactory';
+import {
+  DamageStage,
+  getDamageStage,
+  WallComponentState,
+} from '../game/structures/wallFactory';
+import { DestructionManager } from '../game/destruction/destructionManager';
+import { ScoreManager } from '../game/scoring/scoreManager';
+import {
+  evaluateChapterObjectives,
+  ObjectiveStatusItem,
+} from '../game/progression/chapterObjectives';
 import { PlayerSettings } from '../store/useGameStore';
 
 export const WORLD_WIDTH = 1280;
@@ -12,25 +32,6 @@ export const GROUND_Y = 636;
 export const LAUNCH_ORIGIN_X = 212;
 export const LAUNCH_ORIGIN_Y = GROUND_Y - 86;
 export const CASTLE_ANCHOR_X = 885;
-
-export interface BlockMetadata {
-  kind: 'castle_block';
-  blockId: number;
-  material: MaterialId;
-  shape: 'rect' | 'roof';
-  role: string;
-  w: number;
-  h: number;
-  maxHp: number;
-  hp: number;
-  destroyed: boolean;
-  initialX: number;
-  initialY: number;
-  burningUntil: number;
-  frosted: boolean;
-  hitFlashUntil: number;
-  scored: boolean;
-}
 
 export interface ProjectileMetadata {
   kind: 'projectile';
@@ -51,7 +52,7 @@ interface Particle {
   life: number;
   maxLife: number;
   color: string;
-  shape: 'chunk' | 'dust' | 'spark' | 'frost';
+  shape: 'chunk' | 'splinter' | 'dust' | 'spark' | 'frost';
 }
 
 interface FloatingScore {
@@ -61,6 +62,7 @@ interface FloatingScore {
   color: string;
   life: number;
   maxLife: number;
+  major?: boolean;
 }
 
 interface AmbientMote {
@@ -74,7 +76,10 @@ interface AmbientMote {
 
 export interface SiegeHudSnapshot {
   score: number;
+  requiredScore: number;
   destructionPercent: number;
+  requiredDestructionPercent: number;
+  structuralDamagePercent: number;
   ammoRemaining: Record<ProjectileId, number>;
   totalAmmoRemaining: number;
   selectedProjectile: ProjectileId;
@@ -86,6 +91,10 @@ export interface SiegeHudSnapshot {
   chainReactions: number;
   blocksRemaining: number;
   blocksTotal: number;
+  wallsDestroyed: number;
+  towersDestroyed: number;
+  allObjectivesMet: boolean;
+  objectives: ObjectiveStatusItem[];
   isPaused: boolean;
   isFinished: boolean;
   activeFlight: boolean;
@@ -94,12 +103,23 @@ export interface SiegeHudSnapshot {
 export interface SiegeCompletionPayload {
   victory: boolean;
   score: number;
-  stars: number;
+  gameplayScore: number;
+  completionBonus: number;
+  unusedProjectileBonus: number;
+  requiredScore: number;
+  stars: 0 | 1 | 2 | 3;
   destructionPercent: number;
+  requiredDestructionPercent: number;
   projectilesUsed: number;
+  remainingProjectiles: number;
   totalProjectilesAvailable: number;
   chainReactions: number;
+  wallsDestroyed: number;
+  towersDestroyed: number;
+  gatesDestroyed: number;
   completionSeconds: number;
+  objectives: ObjectiveStatusItem[];
+  incompleteReasons: string[];
   materialsDestroyed: Record<string, number>;
   projectilesFiredByType: Record<string, number>;
 }
@@ -116,8 +136,12 @@ export class SiegeEngine {
   private world: Matter.World;
   private castleBodies: Matter.Body[] = [];
   private activeProjectiles: Matter.Body[] = [];
-  private blockMetaMap = new Map<number, BlockMetadata>();
+  private componentMap = new Map<number, WallComponentState>();
+  private banners: DecorativeBanner[] = [];
   private projMetaMap = new Map<number, ProjectileMetadata>();
+  private destructionManager!: DestructionManager;
+  private scoreManager = new ScoreManager();
+
   private particles: Particle[] = [];
   private floatingScores: FloatingScore[] = [];
   private ambientMotes: AmbientMote[] = [];
@@ -126,6 +150,7 @@ export class SiegeEngine {
   private bgReady = false;
   private bgCropY = 0.5;
   private backdropOverride?: string;
+  private launcherId: LauncherId = 'siege_carriage';
 
   // Timing & simulation loop
   private rafId = 0;
@@ -137,12 +162,13 @@ export class SiegeEngine {
   private finished = false;
   private destroyed = false;
 
-  // Game feel state
+  // Game feel & targeting state
   private hitstopMs = 0;
   private slowMoRemainingMs = 0;
   private shakeIntensity = 0;
-  private armRecoil = 0; // 0 = loaded, 1 = fully swung forward
+  private armRecoil = 0;
   private lightningAlpha = 0;
+  private hoveredBodyId: number | null = null;
 
   // Aim & ordnance state
   private angleDeg = 38;
@@ -156,10 +182,7 @@ export class SiegeEngine {
   private projectilesFiredByType: Record<string, number> = {};
   private materialsDestroyed: Record<string, number> = {};
 
-  // Scoring & collision anti-spam
-  private score = 0;
-  private totalInitialDurability = 1;
-  private chainReactions = 0;
+  // Timing & collision anti-spam
   private lastShotTimeMs = 0;
   private lastDamageTimeMs = 0;
   private settleTimerSec = 0;
@@ -177,6 +200,7 @@ export class SiegeEngine {
     onHudUpdate: (snapshot: SiegeHudSnapshot) => void,
     onComplete: (result: SiegeCompletionPayload) => void,
     backdropOverride?: string,
+    launcherId: LauncherId = 'siege_carriage',
   ) {
     this.canvas = canvas;
     const context = canvas.getContext('2d');
@@ -189,6 +213,7 @@ export class SiegeEngine {
     this.onHudUpdate = onHudUpdate;
     this.onComplete = onComplete;
     this.backdropOverride = backdropOverride;
+    this.launcherId = launcherId;
 
     this.ammo = {
       standard_stone: chapter.ammo.standard_stone ?? 0,
@@ -239,24 +264,23 @@ export class SiegeEngine {
       this.settings.graphicsQuality === 'low'
         ? 18
         : this.settings.graphicsQuality === 'medium'
-          ? 36
-          : 55;
+          ? 34
+          : 50;
     this.ambientMotes = [];
     for (let i = 0; i < count; i++) {
       const isStorm = this.chapter.dynastyId === 'shadow';
       this.ambientMotes.push({
         x: Math.random() * WORLD_WIDTH,
         y: Math.random() * GROUND_Y,
-        vx: isStorm ? -6.5 - Math.random() * 3.5 : 0.35 + Math.random() * 0.65,
-        vy: isStorm ? 14 + Math.random() * 7 : -0.15 + Math.random() * 0.45,
-        size: isStorm ? 1.5 : 1.5 + Math.random() * 2.5,
-        alpha: 0.2 + Math.random() * 0.45,
+        vx: isStorm ? -6.5 - Math.random() * 3.5 : 0.3 + Math.random() * 0.6,
+        vy: isStorm ? 14 + Math.random() * 7 : -0.15 + Math.random() * 0.4,
+        size: isStorm ? 1.5 : 1.5 + Math.random() * 2.2,
+        alpha: 0.2 + Math.random() * 0.4,
       });
     }
   }
 
   private buildArena(): void {
-    // Ground terrain + side retaining boundaries
     const ground = Matter.Bodies.rectangle(WORLD_WIDTH / 2, GROUND_Y + 45, WORLD_WIDTH + 600, 90, {
       isStatic: true,
       friction: 0.92,
@@ -264,14 +288,12 @@ export class SiegeEngine {
       label: 'ground',
     });
 
-    // Left trebuchet masonry embankment
     const embankment = Matter.Bodies.rectangle(195, GROUND_Y - 12, 160, 24, {
       isStatic: true,
       friction: 0.85,
       label: 'embankment',
     });
 
-    // Right retaining rock cliff wall beyond the castle
     const farWall = Matter.Bodies.rectangle(WORLD_WIDTH + 180, WORLD_HEIGHT / 2, 100, WORLD_HEIGHT * 2, {
       isStatic: true,
       label: 'far_boundary',
@@ -279,94 +301,23 @@ export class SiegeEngine {
 
     Matter.World.add(this.world, [ground, embankment, farWall]);
 
-    // Build modular castle rigid bodies from chapter blueprint
-    this.castleBodies = [];
-    let durabilitySum = 0;
+    const assembly = buildCastleAssembly(
+      this.chapter.id,
+      this.chapter.blocks,
+      this.engine,
+      CASTLE_ANCHOR_X,
+      GROUND_Y,
+    );
 
-    this.chapter.blocks.forEach((bp, idx) => {
-      const spec = MATERIALS[bp.material];
-      const cx = CASTLE_ANCHOR_X + bp.dx;
-      const cy = GROUND_Y - bp.bottomY - bp.h / 2;
-
-      let body: Matter.Body;
-      if (bp.shape === 'roof') {
-        const vertices = [
-          { x: -bp.w / 2, y: bp.h / 2 },
-          { x: bp.w / 2, y: bp.h / 2 },
-          { x: 0, y: -bp.h / 2 },
-        ];
-        body = Matter.Bodies.fromVertices(
-          cx,
-          cy + bp.h / 6,
-          [vertices],
-          {
-            density: spec.density,
-            friction: spec.friction,
-            frictionStatic: 0.9,
-            restitution: spec.restitution,
-            slop: 0.01,
-          },
-          true,
-        );
-      } else {
-        body = Matter.Bodies.rectangle(cx, cy, bp.w, bp.h, {
-          density: spec.density,
-          friction: spec.friction,
-          frictionStatic: 0.92,
-          restitution: spec.restitution,
-          chamfer: { radius: 1.5 },
-          slop: 0.01,
-        });
-      }
-
-      const areaScale = Math.max(0.7, Math.min(1.65, (bp.w * bp.h) / 1400));
-      const maxHp = Math.round(spec.durability * areaScale);
-      durabilitySum += maxHp;
-
-      const meta: BlockMetadata = {
-        kind: 'castle_block',
-        blockId: idx + 1,
-        material: bp.material,
-        shape: bp.shape ?? 'rect',
-        role: bp.role ?? 'wall',
-        w: bp.w,
-        h: bp.h,
-        maxHp,
-        hp: maxHp,
-        destroyed: false,
-        initialX: body.position.x,
-        initialY: body.position.y,
-        burningUntil: 0,
-        frosted: false,
-        hitFlashUntil: 0,
-        scored: false,
-      };
-
-      this.blockMetaMap.set(body.id, meta);
-      this.castleBodies.push(body);
-    });
-
-    this.totalInitialDurability = Math.max(1, durabilitySum);
-    Matter.World.add(this.world, this.castleBodies);
-
-    // Silent pre-launch stabilization pass so castles sit rock-solid before the first shot
-    for (let i = 0; i < 20; i++) {
-      Matter.Engine.update(this.engine, 1000 / 120);
-    }
-    for (const body of this.castleBodies) {
-      Matter.Body.setVelocity(body, { x: 0, y: 0 });
-      Matter.Body.setAngularVelocity(body, 0);
-      const meta = this.blockMetaMap.get(body.id);
-      if (meta) {
-        meta.initialX = body.position.x;
-        meta.initialY = body.position.y;
-      }
-    }
+    this.castleBodies = assembly.bodies;
+    this.componentMap = assembly.componentsByBodyId;
+    this.banners = assembly.banners;
+    this.destructionManager = new DestructionManager(this.castleBodies, this.componentMap);
   }
 
   private bindCollisions(): void {
     Matter.Events.on(this.engine, 'collisionStart', (event) => {
-      // Strictly zero pre-launch damage so structures stay 100% intact before player fires
+      // Zero pre-launch contact damage so structures stay 100% intact before player fires
       if (this.projectilesUsed === 0 || this.finished) return;
 
       const now = performance.now();
@@ -377,51 +328,110 @@ export class SiegeEngine {
         const pairKey = bodyA.id < bodyB.id ? `${bodyA.id}-${bodyB.id}` : `${bodyB.id}-${bodyA.id}`;
         const lastPairHit = this.pairCooldowns.get(pairKey) ?? 0;
 
-        // Prevent persistent resting-contact damage spam
-        if (now - lastPairHit < 175) continue;
+        if (now - lastPairHit < COLLISION_DAMAGE_CONFIG.pairCooldownMs) continue;
 
-        const rvx = bodyA.velocity.x - bodyB.velocity.x;
-        const rvy = bodyA.velocity.y - bodyB.velocity.y;
-        const relSpeed = Math.hypot(rvx, rvy);
-        if (relSpeed < 2.2) continue;
-
-        this.pairCooldowns.set(pairKey, now);
-
-        const blockA = this.blockMetaMap.get(bodyA.id);
-        const blockB = this.blockMetaMap.get(bodyB.id);
+        const compA = this.componentMap.get(bodyA.id);
+        const compB = this.componentMap.get(bodyB.id);
         const projA = this.projMetaMap.get(bodyA.id);
         const projB = this.projMetaMap.get(bodyB.id);
 
-        // Trigger special projectile abilities on first real impact
-        if (projA && !projA.specialTriggered && relSpeed > 3.2) {
-          projA.specialTriggered = true;
-          this.triggerProjectileSpecial(bodyA, projA);
+        if (projA && !projA.specialTriggered) {
+          const velA = Matter.Body.getVelocity(bodyA);
+          const velB = Matter.Body.getVelocity(bodyB);
+          const speedA = Math.hypot(velA.x - velB.x, velA.y - velB.y);
+          if (speedA > 3.0) {
+            projA.specialTriggered = true;
+            this.triggerProjectileSpecial(bodyA, projA);
+          }
         }
-        if (projB && !projB.specialTriggered && relSpeed > 3.2) {
-          projB.specialTriggered = true;
-          this.triggerProjectileSpecial(bodyB, projB);
+        if (projB && !projB.specialTriggered) {
+          const velA = Matter.Body.getVelocity(bodyA);
+          const velB = Matter.Body.getVelocity(bodyB);
+          const speedB = Math.hypot(velA.x - velB.x, velA.y - velB.y);
+          if (speedB > 3.0) {
+            projB.specialTriggered = true;
+            this.triggerProjectileSpecial(bodyB, projB);
+          }
         }
 
-        // Effective reduced mass for physically accurate impulse & kinetic energy transfer
-        const invMassA = bodyA.isStatic ? 0 : 1 / Math.max(0.2, bodyA.mass);
-        const invMassB = bodyB.isStatic ? 0 : 1 / Math.max(0.2, bodyB.mass);
-        const effMass = invMassA + invMassB > 0 ? 1 / (invMassA + invMassB) : 1;
+        const normal = pair.collision?.normal;
+        let hitRegistered = false;
 
-        const kineticEnergy = 0.5 * effMass * relSpeed * relSpeed;
-        const impactMult = projA
-          ? PROJECTILES[projA.projectileId].impactMultiplier
-          : projB
-            ? PROJECTILES[projB.projectileId].impactMultiplier
-            : 0.72;
+        // Snapshot pre-impact projectile velocity so shattering a block allows realistic punch-through momentum
+        const preProjAVel = projA ? { ...Matter.Body.getVelocity(bodyA) } : null;
+        const preProjBVel = projB ? { ...Matter.Body.getVelocity(bodyB) } : null;
 
-        if (blockA && !blockA.destroyed) {
-          this.applyBlockDamage(bodyA, blockA, kineticEnergy, relSpeed, impactMult, !projB, now);
+        if (compA && !compA.destroyed) {
+          const res = calculateCollisionDamage({
+            bodyA,
+            bodyB,
+            normal,
+            projectileId: projB?.projectileId,
+            targetResistance: compA.damageResistance,
+            targetMaterial: compA.material,
+            frosted: compA.frostedUntil > now,
+          });
+          if (res.netDamage > 0) {
+            hitRegistered = true;
+            const damageAmt = this.applyToppleAndFrostBoost(bodyA, compA, res.netDamage, now, !projB);
+            this.recordBlockDamage(bodyA, compA, damageAmt, !projB, now);
+            if (compA.destroyed && projB && preProjBVel && projB.projectileId !== 'elastic_sphere') {
+              const carry = projB.projectileId === 'heavy_iron' || projB.projectileId === 'reinforced_stone' ? 0.88 : 0.82;
+              Matter.Body.setVelocity(bodyB, { x: preProjBVel.x * carry, y: preProjBVel.y * carry });
+            }
+          }
         }
-        if (blockB && !blockB.destroyed) {
-          this.applyBlockDamage(bodyB, blockB, kineticEnergy, relSpeed, impactMult, !projA, now);
+
+        if (compB && !compB.destroyed) {
+          const res = calculateCollisionDamage({
+            bodyA,
+            bodyB,
+            normal,
+            projectileId: projA?.projectileId,
+            targetResistance: compB.damageResistance,
+            targetMaterial: compB.material,
+            frosted: compB.frostedUntil > now,
+          });
+          if (res.netDamage > 0) {
+            hitRegistered = true;
+            const damageAmt = this.applyToppleAndFrostBoost(bodyB, compB, res.netDamage, now, !projA);
+            this.recordBlockDamage(bodyB, compB, damageAmt, !projA, now);
+            if (compB.destroyed && projA && preProjAVel && projA.projectileId !== 'elastic_sphere') {
+              const carry = projA.projectileId === 'heavy_iron' || projA.projectileId === 'reinforced_stone' ? 0.88 : 0.82;
+              Matter.Body.setVelocity(bodyA, { x: preProjAVel.x * carry, y: preProjAVel.y * carry });
+            }
+          }
+        }
+
+        if (hitRegistered) {
+          this.pairCooldowns.set(pairKey, now);
         }
       }
     });
+  }
+
+  private applyToppleAndFrostBoost(
+    body: Matter.Body,
+    comp: WallComponentState,
+    baseDamage: number,
+    now: number,
+    isSecondary: boolean,
+  ): number {
+    let mult = 1.0;
+    if (comp.frostedUntil > now) {
+      mult *= 2.0;
+    }
+    let dmg = baseDamage * mult;
+    if (isSecondary) {
+      const dispY = body.position.y - comp.initialY;
+      const tilt = Math.abs(body.angle);
+      if (dispY > 34 || tilt > 0.42) {
+        // Catastrophic structural shear when an unsupported wall/tower topples or falls from height
+        const collapseShare = Math.min(0.95, 0.46 + Math.max(0, dispY) / 150 + tilt * 0.42);
+        dmg = Math.max(dmg * 1.8, comp.maxHp * collapseShare);
+      }
+    }
+    return Math.min(COLLISION_DAMAGE_CONFIG.maxSingleHitDamage, dmg);
   }
 
   private triggerProjectileSpecial(body: Matter.Body, meta: ProjectileMetadata): void {
@@ -430,138 +440,149 @@ export class SiegeEngine {
 
     if (meta.projectileId === 'fire_orb') {
       soundEngine.playSpecialEffect('fire');
-      this.spawnBurst(x, y, '#E07A3F', 24, 'spark');
-      this.shakeIntensity = Math.max(this.shakeIntensity, 7);
+      this.spawnBurst(x, y, '#D88D55', 22, 'spark');
+      this.shakeIntensity = Math.max(this.shakeIntensity, 7.5);
 
-      const radius = 128;
+      const radius = 170;
       for (const block of this.castleBodies) {
-        const bMeta = this.blockMetaMap.get(block.id);
-        if (!bMeta || bMeta.destroyed) continue;
+        const comp = this.componentMap.get(block.id);
+        if (!comp || comp.destroyed) continue;
         const dist = Math.hypot(block.position.x - x, block.position.y - y);
         if (dist <= radius) {
           const falloff = 1 - dist / radius;
-          const spec = MATERIALS[bMeta.material];
-          if (spec.flammable) {
-            bMeta.burningUntil = now + 3400;
-            this.damageDirectly(block, bMeta, 28 * falloff, true);
+          const mat = MATERIALS[comp.material];
+          if (mat.flammable) {
+            comp.burningUntil = now + 4200;
+            this.damageDirectly(block, comp, 260 * falloff, true, now);
           } else {
-            this.damageDirectly(block, bMeta, 18 * falloff, true);
+            this.damageDirectly(block, comp, 195 * falloff, true, now);
           }
-          // Outward radial thermal impulse
           const angle = Math.atan2(block.position.y - y, block.position.x - x);
           Matter.Body.applyForce(block, block.position, {
-            x: Math.cos(angle) * 0.03 * falloff,
-            y: Math.sin(angle) * 0.03 * falloff,
+            x: Math.cos(angle) * 0.048 * falloff,
+            y: Math.sin(angle) * 0.048 * falloff,
           });
         }
       }
     } else if (meta.projectileId === 'frost_orb') {
       soundEngine.playSpecialEffect('frost');
-      this.spawnBurst(x, y, '#9FD8EC', 28, 'frost');
-      this.shakeIntensity = Math.max(this.shakeIntensity, 6.5);
+      this.spawnBurst(x, y, '#9FD8EC', 26, 'frost');
+      this.shakeIntensity = Math.max(this.shakeIntensity, 7);
 
-      const radius = 152;
+      const radius = 210;
       for (const block of this.castleBodies) {
-        const bMeta = this.blockMetaMap.get(block.id);
-        if (!bMeta || bMeta.destroyed) continue;
+        const comp = this.componentMap.get(block.id);
+        if (!comp || comp.destroyed) continue;
         const dist = Math.hypot(block.position.x - x, block.position.y - y);
         if (dist <= radius) {
           const falloff = 1 - dist / radius;
-          const spec = MATERIALS[bMeta.material];
-          if (spec.cryoVulnerable) {
-            bMeta.frosted = true;
-            this.damageDirectly(block, bMeta, 34 * falloff, true);
-          } else {
-            this.damageDirectly(block, bMeta, 14 * falloff, true);
-          }
+          const mat = MATERIALS[comp.material];
+          comp.frostedUntil = now + 14000;
+          const burstDmg = mat.cryoVulnerable ? 640 * falloff : 280 * falloff;
+          this.damageDirectly(block, comp, burstDmg, true, now);
         }
       }
     }
   }
 
-  private applyBlockDamage(
+  private recordBlockDamage(
     body: Matter.Body,
-    meta: BlockMetadata,
-    kineticEnergy: number,
-    relSpeed: number,
-    impactMult: number,
+    comp: WallComponentState,
+    netDamage: number,
     isSecondaryCollision: boolean,
     now: number,
   ): void {
-    const spec = MATERIALS[meta.material];
-    const effectiveResistance = meta.frosted ? spec.damageResistance * 0.45 : spec.damageResistance;
-    const rawDamage = (kineticEnergy * 0.24 + relSpeed * 2.2) * impactMult;
-    const netDamage = rawDamage - effectiveResistance * 2.1;
-
-    if (netDamage <= 1.2) return;
-
     this.lastDamageTimeMs = now;
-    meta.hitFlashUntil = now + 95;
+    comp.hitFlashUntil = now + 90;
+    comp.lastDamagedAt = now;
 
-    const normalizedImpact = Math.min(1, netDamage / 55);
-    soundEngine.playImpact(meta.material, normalizedImpact);
+    const normalizedImpact = Math.min(1, netDamage / 160);
+    soundEngine.playImpact(comp.material, normalizedImpact);
 
     if (normalizedImpact > 0.55) {
-      this.hitstopMs = Math.max(this.hitstopMs, 40);
-      this.shakeIntensity = Math.max(this.shakeIntensity, normalizedImpact * 9.5);
+      this.hitstopMs = Math.max(this.hitstopMs, 36);
+      this.shakeIntensity = Math.max(this.shakeIntensity, normalizedImpact * 9);
     }
 
-    this.damageDirectly(body, meta, netDamage, isSecondaryCollision);
+    // Spawn minor chips when transitioning into deep or critical damage
+    const prevStage = getDamageStage(comp.hp, comp.maxHp);
+    this.damageDirectly(body, comp, netDamage, isSecondaryCollision, now);
+    const nextStage = getDamageStage(comp.hp, comp.maxHp);
+
+    if (!comp.destroyed && nextStage !== prevStage && (nextStage === 'deep' || nextStage === 'critical')) {
+      const mat = MATERIALS[comp.material];
+      this.spawnBurst(
+        body.position.x,
+        body.position.y,
+        mat.colors.debris,
+        4,
+        comp.material === 'wood' ? 'splinter' : 'chunk',
+      );
+    }
   }
 
   private damageDirectly(
     body: Matter.Body,
-    meta: BlockMetadata,
+    comp: WallComponentState,
     amount: number,
     isChainCandidate: boolean,
+    now: number,
   ): void {
-    if (meta.destroyed) return;
-    meta.hp = Math.max(0, meta.hp - amount);
-
-    if (meta.hp <= 0) {
-      this.destroyBlock(body, meta, isChainCandidate);
+    if (comp.destroyed) return;
+    comp.lastDamagedAt = now;
+    comp.hp = Math.max(0, comp.hp - amount);
+    if (comp.hp <= 0) {
+      this.destroyBlock(body, comp, isChainCandidate);
     }
   }
 
-  private destroyBlock(body: Matter.Body, meta: BlockMetadata, isChainCandidate: boolean): void {
-    if (meta.destroyed || meta.scored) return;
-    meta.destroyed = true;
-    meta.scored = true;
-    meta.hp = 0;
+  private destroyBlock(
+    body: Matter.Body,
+    comp: WallComponentState,
+    isChainCandidate: boolean,
+  ): void {
+    if (comp.destroyed) return;
+    comp.destroyed = true;
+    comp.hp = 0;
 
-    const spec = MATERIALS[meta.material];
     const now = performance.now();
-    const isChain = isChainCandidate && now - this.lastShotTimeMs < 3200;
+    const isChain = isChainCandidate && now - this.lastShotTimeMs < 3800;
+    const award = this.scoreManager.awardComponentDestruction(comp, isChain);
 
-    let awarded = spec.scoreValue;
-    if (isChain) {
-      this.chainReactions += 1;
-      awarded += Math.min(250, 45 * this.chainReactions);
-    }
-    this.score += awarded;
-    this.materialsDestroyed[meta.material] = (this.materialsDestroyed[meta.material] ?? 0) + 1;
+    const mat = MATERIALS[comp.material];
+    this.materialsDestroyed[comp.material] = (this.materialsDestroyed[comp.material] ?? 0) + 1;
 
-    const isMajor = meta.role === 'keystone' || meta.role === 'tower' || meta.material === 'iron' || meta.material === 'reinforced_stone';
-    soundEngine.playBlockBreak(meta.material, isMajor);
+    const isMajor =
+      comp.role === 'main_tower' ||
+      comp.role === 'tower' ||
+      comp.role === 'gate' ||
+      comp.material === 'basalt' ||
+      comp.material === 'obsidian';
+
+    soundEngine.playBlockBreak(comp.material, isMajor);
 
     if (isMajor && !this.settings.reducedMotion) {
-      this.slowMoRemainingMs = Math.max(this.slowMoRemainingMs, 420);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 10.5);
+      this.slowMoRemainingMs = Math.max(this.slowMoRemainingMs, 380);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 10);
     } else {
       this.shakeIntensity = Math.max(this.shakeIntensity, 4.2);
     }
 
-    this.spawnBurst(body.position.x, body.position.y, spec.colors.debris, isMajor ? 18 : 11, 'chunk');
-    this.spawnBurst(body.position.x, body.position.y, 'rgba(211, 222, 214, 0.45)', isMajor ? 10 : 6, 'dust');
+    const fragmentShape: Particle['shape'] = comp.material === 'wood' ? 'splinter' : 'chunk';
+    this.spawnBurst(body.position.x, body.position.y, mat.colors.debris, isMajor ? 16 : 10, fragmentShape);
+    this.spawnBurst(body.position.x, body.position.y, 'rgba(211, 222, 214, 0.45)', isMajor ? 9 : 5, 'dust');
 
-    this.floatingScores.push({
-      x: body.position.x,
-      y: body.position.y - 12,
-      text: isChain ? `+${awarded} CHAIN` : `+${awarded}`,
-      color: isChain ? '#B9A47A' : '#F0F3ED',
-      life: 1.15,
-      maxLife: 1.15,
-    });
+    if (award) {
+      this.floatingScores.push({
+        x: body.position.x,
+        y: body.position.y - 14,
+        text: award.label,
+        color: award.isChainReaction ? '#B9A47A' : award.isMajorCallout ? '#F0F3ED' : '#D3DED6',
+        life: award.isMajorCallout ? 1.45 : 1.15,
+        maxLife: award.isMajorCallout ? 1.45 : 1.15,
+        major: award.isMajorCallout,
+      });
+    }
 
     Matter.World.remove(this.world, body);
     this.emitHud();
@@ -575,42 +596,48 @@ export class SiegeEngine {
     shape: Particle['shape'],
   ): void {
     if (!this.settings.particleEffects) return;
-    const scale = this.settings.graphicsQuality === 'low' ? 0.45 : this.settings.graphicsQuality === 'medium' ? 0.75 : 1;
+    const scale =
+      this.settings.graphicsQuality === 'low'
+        ? 0.45
+        : this.settings.graphicsQuality === 'medium'
+          ? 0.75
+          : 1;
     const finalCount = Math.max(2, Math.round(count * scale));
 
     for (let i = 0; i < finalCount; i++) {
-      if (this.particles.length > 260) {
+      if (this.particles.length > 240) {
         this.particles.shift();
       }
       const angle = Math.random() * Math.PI * 2;
       const speed =
         shape === 'dust'
-          ? 0.5 + Math.random() * 2.2
+          ? 0.5 + Math.random() * 2.0
           : shape === 'spark'
-            ? 2.2 + Math.random() * 5.6
-            : 1.4 + Math.random() * 4.8;
+            ? 2.2 + Math.random() * 5.2
+            : 1.4 + Math.random() * 4.4;
       this.particles.push({
         x: x + (Math.random() - 0.5) * 18,
         y: y + (Math.random() - 0.5) * 18,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - (shape === 'dust' ? 0.8 : 2.1),
+        vy: Math.sin(angle) * speed - (shape === 'dust' ? 0.7 : 2.0),
         size:
           shape === 'dust'
             ? 10 + Math.random() * 14
-            : shape === 'chunk'
-              ? 4 + Math.random() * 6
-              : 2.5 + Math.random() * 4,
+            : shape === 'splinter'
+              ? 6 + Math.random() * 7
+              : shape === 'chunk'
+                ? 4 + Math.random() * 6
+                : 2.5 + Math.random() * 4,
         rotation: Math.random() * Math.PI * 2,
         vRot: (Math.random() - 0.5) * 0.25,
-        life: shape === 'dust' ? 0.95 : 0.75 + Math.random() * 0.45,
-        maxLife: shape === 'dust' ? 0.95 : 1.1,
+        life: shape === 'dust' ? 0.9 : 0.75 + Math.random() * 0.45,
+        maxLife: shape === 'dust' ? 0.9 : 1.1,
         color,
         shape,
       });
     }
   }
 
-  // Public Controls API
   public setAim(angleDeg: number, powerPercent: number): void {
     this.angleDeg = Math.max(8, Math.min(78, angleDeg));
     this.powerPercent = Math.max(20, Math.min(100, powerPercent));
@@ -626,6 +653,12 @@ export class SiegeEngine {
       this.selectedProjectile = id;
       this.emitHud();
     }
+  }
+
+  public setLauncher(launcherId: LauncherId): void {
+    if (this.projectilesUsed > 0 || this.finished) return;
+    this.launcherId = launcherId;
+    this.emitHud();
   }
 
   public setShowTrajectory(show: boolean): void {
@@ -645,15 +678,15 @@ export class SiegeEngine {
   public canFireNow(): boolean {
     if (this.paused || this.finished) return false;
     if (this.ammo[this.selectedProjectile] <= 0) return false;
-    // Allow firing once previous projectile has landed/slowed or after 1.1s cooldown
-    return performance.now() - this.lastShotTimeMs > 950;
+    return performance.now() - this.lastShotTimeMs > 900;
   }
 
   private computeLaunchVelocity(projId: ProjectileId): { vx: number; vy: number } {
     const spec = PROJECTILES[projId];
+    const launcherSpec = LAUNCHERS[this.launcherId];
     const rad = (this.angleDeg * Math.PI) / 180;
-    const baseSpeed = 9.5 + (this.powerPercent / 100) * 18.8;
-    const speed = baseSpeed * spec.powerMultiplier;
+    const baseSpeed = 9.8 + (this.powerPercent / 100) * 19.2;
+    const speed = baseSpeed * spec.powerMultiplier * launcherSpec.velocityMultiplier;
     return {
       vx: Math.cos(rad) * speed,
       vy: -Math.sin(rad) * speed,
@@ -696,9 +729,13 @@ export class SiegeEngine {
     Matter.World.add(this.world, projectile);
 
     soundEngine.playLaunch(this.powerPercent / 100);
-    this.spawnBurst(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y, 'rgba(211, 222, 214, 0.5)', 8, 'dust');
+    if (this.launcherId === 'siege_carriage') {
+      this.spawnBurst(LAUNCH_ORIGIN_X + 12, LAUNCH_ORIGIN_Y - 4, '#E07A3F', 10, 'spark');
+      this.spawnBurst(LAUNCH_ORIGIN_X + 10, LAUNCH_ORIGIN_Y - 4, 'rgba(211, 222, 214, 0.55)', 10, 'dust');
+    } else {
+      this.spawnBurst(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y, 'rgba(211, 222, 214, 0.5)', 8, 'dust');
+    }
 
-    // Auto-switch to next available projectile if current type is depleted
     if (this.ammo[projId] <= 0) {
       const nextAvailable = PROJECTILE_ORDER.find((id) => this.ammo[id] > 0);
       if (nextAvailable) {
@@ -710,46 +747,52 @@ export class SiegeEngine {
     return true;
   }
 
-  public concludeSiegeEarly(): void {
-    if (this.finished) return;
-    this.finalizeChapter();
+  private evaluateProgress() {
+    const metrics = this.destructionManager.getMetrics();
+    const totalRemaining = Object.values(this.ammo).reduce((a, b) => a + b, 0);
+    const bothLayersBreached =
+      this.destructionManager.isLayerBreached('outer') &&
+      this.destructionManager.isLayerBreached('inner');
+
+    const evaluation = evaluateChapterObjectives({
+      requiredScore: this.chapter.requiredScore,
+      requiredDestructionPercent: this.chapter.requiredDestructionPercent,
+      advancedScoreTarget: this.chapter.advancedScoreTarget,
+      specialObjectives: this.chapter.specialObjectives,
+      gameplayScore: this.scoreManager.getGameplayScore(),
+      metrics,
+      chainReactions: this.scoreManager.getChainReactions(),
+      remainingProjectiles: totalRemaining,
+      bothLayersBreached,
+    });
+
+    return { metrics, evaluation, totalRemaining };
   }
 
-  public getDestructionPercent(): number {
-    let destroyedWeight = 0;
-    for (const body of this.castleBodies) {
-      const meta = this.blockMetaMap.get(body.id);
-      if (!meta) continue;
-      if (meta.destroyed) {
-        destroyedWeight += meta.maxHp;
-      } else {
-        const damageCredit = meta.maxHp - meta.hp;
-        // Award structural displacement credit if a block toppled far from its foundation
-        const disp = Math.hypot(body.position.x - meta.initialX, body.position.y - meta.initialY);
-        const toppleCredit = disp > 58 ? Math.min(meta.maxHp * 0.55, (disp - 58) * 0.5) : 0;
-        destroyedWeight += Math.min(meta.maxHp, damageCredit + toppleCredit);
-      }
-    }
-    return Math.min(100, (destroyedWeight / this.totalInitialDurability) * 100);
+  public concludeSiegeEarly(): void {
+    if (this.finished) return;
+    const { evaluation } = this.evaluateProgress();
+    if (!evaluation.allMandatoryMet) return;
+    this.finalizeChapter();
   }
 
   private finalizeChapter(): void {
     if (this.finished) return;
     this.finished = true;
 
-    const destruction = this.getDestructionPercent();
-    const [t1, t2, t3] = this.chapter.starThresholds;
-    let stars = 0;
-    if (destruction >= t3) stars = 3;
-    else if (destruction >= t2) stars = 2;
-    else if (destruction >= t1) stars = 1;
+    const { metrics, evaluation, totalRemaining } = this.evaluateProgress();
+    const victory = evaluation.allMandatoryMet;
+    const gameplayScore = this.scoreManager.getGameplayScore();
 
-    const victory = stars >= 1;
-    const totalRemaining = Object.values(this.ammo).reduce((a, b) => a + b, 0);
+    let completionBonus = 0;
+    let unusedProjectileBonus = 0;
+    let finalScore = gameplayScore;
 
-    // Final bonus: remaining ordnance + chapter completion bonus
     if (victory) {
-      this.score += totalRemaining * 320 + 500 + stars * 250;
+      const bonuses = this.scoreManager.finalizeVictoryBonuses(totalRemaining);
+      completionBonus = bonuses.completionBonus;
+      unusedProjectileBonus = bonuses.unusedProjectileBonus;
+      finalScore = bonuses.totalScore;
     }
 
     soundEngine.playOutcome(victory);
@@ -757,50 +800,63 @@ export class SiegeEngine {
 
     this.onComplete({
       victory,
-      score: Math.round(this.score),
-      stars,
-      destructionPercent: Math.round(destruction * 10) / 10,
+      score: finalScore,
+      gameplayScore,
+      completionBonus,
+      unusedProjectileBonus,
+      requiredScore: this.chapter.requiredScore,
+      stars: evaluation.stars,
+      destructionPercent: metrics.destructionPercent,
+      requiredDestructionPercent: this.chapter.requiredDestructionPercent,
       projectilesUsed: this.projectilesUsed,
+      remainingProjectiles: totalRemaining,
       totalProjectilesAvailable: this.totalAmmoInitial,
-      chainReactions: this.chainReactions,
+      chainReactions: this.scoreManager.getChainReactions(),
+      wallsDestroyed: metrics.wallsDestroyed,
+      towersDestroyed: metrics.towersDestroyed,
+      gatesDestroyed: metrics.gatesDestroyed,
       completionSeconds: Math.max(1, (performance.now() - this.startedAtMs) / 1000),
+      objectives: evaluation.objectives,
+      incompleteReasons: evaluation.incompleteReasons,
       materialsDestroyed: { ...this.materialsDestroyed },
       projectilesFiredByType: { ...this.projectilesFiredByType },
     });
   }
 
   private emitHud(): void {
-    const totalAmmoRemaining = Object.values(this.ammo).reduce((a, b) => a + b, 0);
-    const blocksRemaining = this.castleBodies.filter(
-      (b) => !this.blockMetaMap.get(b.id)?.destroyed,
-    ).length;
-
+    const { metrics, evaluation, totalRemaining } = this.evaluateProgress();
     const activeFlight = this.activeProjectiles.some((p) => {
       const speed = Math.hypot(p.velocity.x, p.velocity.y);
       return speed > 0.6 && p.position.x < WORLD_WIDTH + 60 && p.position.y < WORLD_HEIGHT + 40;
     });
 
     this.onHudUpdate({
-      score: Math.round(this.score),
-      destructionPercent: Math.round(this.getDestructionPercent() * 10) / 10,
+      score: this.scoreManager.getTotalScore(),
+      requiredScore: this.chapter.requiredScore,
+      destructionPercent: metrics.destructionPercent,
+      requiredDestructionPercent: this.chapter.requiredDestructionPercent,
+      structuralDamagePercent: metrics.structuralDamagePercent,
       ammoRemaining: { ...this.ammo },
-      totalAmmoRemaining,
+      totalAmmoRemaining: totalRemaining,
       selectedProjectile: this.selectedProjectile,
       angleDeg: Math.round(this.angleDeg),
       powerPercent: Math.round(this.powerPercent),
       canFire: this.canFireNow(),
       hasFiredFirstShot: this.projectilesUsed > 0,
       projectilesUsed: this.projectilesUsed,
-      chainReactions: this.chainReactions,
-      blocksRemaining,
-      blocksTotal: this.castleBodies.length,
+      chainReactions: this.scoreManager.getChainReactions(),
+      blocksRemaining: metrics.componentsTotal - metrics.componentsDestroyed,
+      blocksTotal: metrics.componentsTotal,
+      wallsDestroyed: metrics.wallsDestroyed,
+      towersDestroyed: metrics.towersDestroyed,
+      allObjectivesMet: evaluation.allMandatoryMet,
+      objectives: evaluation.objectives,
       isPaused: this.paused,
       isFinished: this.finished,
       activeFlight,
     });
   }
 
-  // Pointer aim directly near the catapult
   private clientToWorld(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
     const px = clientX - rect.left;
@@ -809,6 +865,19 @@ export class SiegeEngine {
       x: (px - this.viewOffsetX) / this.viewScale,
       y: (py - this.viewOffsetY) / this.viewScale,
     };
+  }
+
+  private updateHoveredBlock(wx: number, wy: number): void {
+    let foundId: number | null = null;
+    for (const body of this.castleBodies) {
+      const comp = this.componentMap.get(body.id);
+      if (!comp || comp.destroyed) continue;
+      if (Matter.Bounds.contains(body.bounds, { x: wx, y: wy }) && Matter.Vertices.contains(body.vertices, { x: wx, y: wy })) {
+        foundId = body.id;
+        break;
+      }
+    }
+    this.hoveredBodyId = foundId;
   }
 
   private handlePointerDown = (e: PointerEvent) => {
@@ -823,8 +892,9 @@ export class SiegeEngine {
   };
 
   private handlePointerMove = (e: PointerEvent) => {
-    if (!this.isDraggingAim) return;
     const pt = this.clientToWorld(e.clientX, e.clientY);
+    this.updateHoveredBlock(pt.x, pt.y);
+    if (!this.isDraggingAim) return;
     this.updateAimFromDrag(pt.x, pt.y);
   };
 
@@ -840,7 +910,6 @@ export class SiegeEngine {
   };
 
   private updateAimFromDrag(wx: number, wy: number): void {
-    // Slingshot pull-back vector behind launch origin
     const dx = LAUNCH_ORIGIN_X - wx;
     const dy = wy - LAUNCH_ORIGIN_Y;
     if (dx <= 8) return;
@@ -872,7 +941,6 @@ export class SiegeEngine {
     this.canvas.height = Math.max(1, Math.floor(rect.height * maxDpr));
     this.ctx.setTransform(maxDpr, 0, 0, maxDpr, 0, 0);
 
-    // Fit world cleanly while preserving aspect ratio
     const scaleX = rect.width / WORLD_WIDTH;
     const scaleY = rect.height / WORLD_HEIGHT;
     this.viewScale = Math.min(scaleX, scaleY);
@@ -900,26 +968,22 @@ export class SiegeEngine {
   private stepSimulation(dt: number, now: number): void {
     this.elapsedSeconds += dt;
 
-    // Brief hitstop freeze-frame on heavy impacts
     if (this.hitstopMs > 0) {
       this.hitstopMs = Math.max(0, this.hitstopMs - dt * 1000);
       return;
     }
 
-    // Controlled slow-motion on major tower collapses
     let timeScale = 1;
     if (this.slowMoRemainingMs > 0) {
       this.slowMoRemainingMs = Math.max(0, this.slowMoRemainingMs - dt * 1000);
-      timeScale = 0.48;
+      timeScale = 0.52;
     }
 
     const fixedStep = 1 / 60;
     this.accumulator += dt * timeScale;
 
     while (this.accumulator >= fixedStep) {
-      // Two physics substeps per 60Hz tick for crisp tower stability and zero tunneling
       for (let sub = 0; sub < 2; sub++) {
-        // Apply chapter wind force to flying projectiles
         if (this.chapter.windForce !== 0) {
           for (const proj of this.activeProjectiles) {
             if (proj.position.y < GROUND_Y - 20) {
@@ -935,41 +999,39 @@ export class SiegeEngine {
       this.accumulator -= fixedStep;
     }
 
-    // Smoothly return trebuchet throwing arm
     if (this.armRecoil > 0) {
-      this.armRecoil = Math.max(0, this.armRecoil - dt * 1.45);
+      const decay = LAUNCHERS[this.launcherId].recoilDecayRate;
+      this.armRecoil = Math.max(0, this.armRecoil - dt * decay);
     }
 
-    // Decay camera shake
     if (this.shakeIntensity > 0) {
       this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 26);
     }
 
-    // Occasional storm lightning pulse in Shadow Dynasty
     if (this.chapter.dynastyId === 'shadow') {
       if (this.lightningAlpha > 0) {
         this.lightningAlpha = Math.max(0, this.lightningAlpha - dt * 2.4);
-      } else if (Math.random() < dt * 0.09 && !this.settings.reducedMotion) {
-        this.lightningAlpha = 0.42;
+      } else if (Math.random() < dt * 0.08 && !this.settings.reducedMotion) {
+        this.lightningAlpha = 0.36;
       }
     }
 
-    // Update burning timber / roof blocks + check out-of-bounds castle blocks
+    // Update burning blocks & out-of-bounds structural components
     for (const block of this.castleBodies) {
-      const meta = this.blockMetaMap.get(block.id);
-      if (!meta || meta.destroyed) continue;
-      if (meta.burningUntil > now) {
-        this.damageDirectly(block, meta, dt * 19, true);
+      const comp = this.componentMap.get(block.id);
+      if (!comp || comp.destroyed) continue;
+      if (comp.burningUntil > now) {
+        this.damageDirectly(block, comp, dt * 42, true, now);
         if (Math.random() < 0.25) {
           this.spawnBurst(block.position.x, block.position.y - 6, '#DF8B4D', 1, 'spark');
         }
       }
       if (block.position.y > WORLD_HEIGHT + 90 || block.position.x > WORLD_WIDTH + 160) {
-        this.destroyBlock(block, meta, true);
+        this.destroyBlock(block, comp, true);
       }
     }
 
-    // Record projectile trails & prune offscreen projectiles
+    // Record projectile trails
     for (const proj of this.activeProjectiles) {
       const meta = this.projMetaMap.get(proj.id);
       if (!meta) continue;
@@ -980,7 +1042,7 @@ export class SiegeEngine {
       }
     }
 
-    // Update debris & dust particles
+    // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -990,11 +1052,11 @@ export class SiegeEngine {
       }
       p.x += p.vx;
       p.y += p.vy;
-      if (p.shape === 'chunk') {
+      if (p.shape === 'chunk' || p.shape === 'splinter') {
         p.vy += 0.22;
         if (p.y > GROUND_Y - 2) {
           p.y = GROUND_Y - 2;
-          p.vy *= -0.3;
+          p.vy *= -0.28;
           p.vx *= 0.65;
         }
       } else if (p.shape === 'dust') {
@@ -1005,15 +1067,15 @@ export class SiegeEngine {
       p.rotation += p.vRot;
     }
 
-    // Update floating score popups
+    // Update floating score indicators
     for (let i = this.floatingScores.length - 1; i >= 0; i--) {
       const f = this.floatingScores[i];
       f.life -= dt;
-      f.y -= dt * 36;
+      f.y -= dt * 34;
       if (f.life <= 0) this.floatingScores.splice(i, 1);
     }
 
-    // Update atmospheric motes / rain
+    // Update ambient weather motes
     for (const m of this.ambientMotes) {
       m.x += m.vx;
       m.y += m.vy;
@@ -1026,24 +1088,23 @@ export class SiegeEngine {
       if (m.y < -15) m.y = GROUND_Y - 10;
     }
 
-    // Check automatic chapter completion
+    // Evaluate completion/failure only after projectiles and structures settle
     if (!this.finished && this.projectilesUsed > 0) {
-      const destruction = this.getDestructionPercent();
-      const totalLeft = Object.values(this.ammo).reduce((a, b) => a + b, 0);
+      const { metrics, evaluation, totalRemaining } = this.evaluateProgress();
 
-      if (destruction >= 97.5) {
+      if (evaluation.allMandatoryMet && metrics.destructionPercent >= 98) {
         this.settleTimerSec += dt;
-        if (this.settleTimerSec >= 1.25) {
+        if (this.settleTimerSec >= 1.2) {
           this.finalizeChapter();
         }
-      } else if (totalLeft === 0) {
+      } else if (totalRemaining === 0) {
         const kineticQuiet = this.isSceneSettled();
         const timeSinceShot = (now - this.lastShotTimeMs) / 1000;
         const timeSinceDamage = (now - this.lastDamageTimeMs) / 1000;
 
-        if ((kineticQuiet && timeSinceShot > 1.8 && timeSinceDamage > 1.0) || timeSinceShot > 7.5) {
+        if ((kineticQuiet && timeSinceShot > 1.8 && timeSinceDamage > 1.1) || timeSinceShot > 8.5) {
           this.settleTimerSec += dt;
-          if (this.settleTimerSec >= 0.85) {
+          if (this.settleTimerSec >= 0.9) {
             this.finalizeChapter();
           }
         } else {
@@ -1052,7 +1113,6 @@ export class SiegeEngine {
       }
     }
 
-    // Periodic HUD refresh for smooth destruction meter
     if (Math.floor(this.elapsedSeconds * 10) !== Math.floor((this.elapsedSeconds - dt) * 10)) {
       this.emitHud();
     }
@@ -1063,27 +1123,24 @@ export class SiegeEngine {
       if (
         p.position.x > -40 &&
         p.position.x < WORLD_WIDTH + 40 &&
-        Math.hypot(p.velocity.x, p.velocity.y) > 0.75
+        Math.hypot(p.velocity.x, p.velocity.y) > 0.7
       ) {
         return false;
       }
     }
     for (const b of this.castleBodies) {
-      const meta = this.blockMetaMap.get(b.id);
-      if (meta && !meta.destroyed && Math.hypot(b.velocity.x, b.velocity.y) > 0.65) {
+      const comp = this.componentMap.get(b.id);
+      if (comp && !comp.destroyed && Math.hypot(b.velocity.x, b.velocity.y) > 0.6) {
         return false;
       }
     }
     return true;
   }
 
-  // Exact Matter.js parameter-matched trajectory predictor
   private computeTrajectoryPoints(): Array<{ x: number; y: number }> {
     const spec = PROJECTILES[this.selectedProjectile];
     const { vx: initVx, vy: initVy } = this.computeLaunchVelocity(this.selectedProjectile);
 
-    // Matter.js Body.setVelocity stores displacement relative to _baseDelta (1000/60ms),
-    // and Body._timeCorrection scales the first substep (deltaTime = 1000/120ms) by 0.5.
     let x = LAUNCH_ORIGIN_X;
     let y = LAUNCH_ORIGIN_Y;
     let vxSub = initVx * 0.5;
@@ -1096,7 +1153,6 @@ export class SiegeEngine {
     const windAccel = this.chapter.windForce * subDelta * subDelta;
 
     for (let step = 0; step < 110; step++) {
-      // Each visual dot every 3 frames (6 substeps)
       for (let sub = 0; sub < 2; sub++) {
         vxSub = vxSub * airDampSub + windAccel;
         vySub = vySub * airDampSub + gravityPerSubstep;
@@ -1117,7 +1173,6 @@ export class SiegeEngine {
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
 
-    // Clear outer letterbox in Deep Forest
     ctx.fillStyle = '#071510';
     ctx.fillRect(0, 0, rect.width, rect.height);
 
@@ -1125,12 +1180,10 @@ export class SiegeEngine {
     ctx.translate(this.viewOffsetX, this.viewOffsetY);
     ctx.scale(this.viewScale, this.viewScale);
 
-    // Clip to logical arena
     ctx.beginPath();
     ctx.rect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
     ctx.clip();
 
-    // Camera shake offset (honors cameraShake & reducedMotion settings)
     if (this.shakeIntensity > 0.1 && this.settings.cameraShake && !this.settings.reducedMotion) {
       const sx = (Math.random() - 0.5) * this.shakeIntensity;
       const sy = (Math.random() - 0.5) * this.shakeIntensity;
@@ -1139,11 +1192,13 @@ export class SiegeEngine {
 
     this.drawEnvironment(ctx);
     this.drawGroundTerrain(ctx);
-    this.drawTrebuchet(ctx);
+    this.drawLauncher(ctx, now);
     if (this.showTrajectory && this.ammo[this.selectedProjectile] > 0 && !this.finished) {
       this.drawTrajectoryArc(ctx);
     }
     this.drawCastleBlocks(ctx, now);
+    this.drawDecorativeBanners(ctx);
+    this.drawSelectiveHealthBars(ctx, now);
     this.drawProjectiles(ctx);
     this.drawParticles(ctx);
     this.drawFloatingScores(ctx);
@@ -1152,19 +1207,24 @@ export class SiegeEngine {
   }
 
   private drawEnvironment(ctx: CanvasRenderingContext2D): void {
-    const palette = ASSET_MANIFEST.dynasties[this.chapter.dynastyId].palette;
+    const palette =
+      this.chapter.dynastyId === 'princess'
+        ? { skyTop: '#243C38', skyBottom: '#6D8C81' }
+        : this.chapter.dynastyId === 'dragon'
+          ? { skyTop: '#1D2824', skyBottom: '#576258' }
+          : this.chapter.dynastyId === 'river'
+            ? { skyTop: '#1E3430', skyBottom: '#6B8880' }
+            : { skyTop: '#0D1415', skyBottom: '#2B383B' };
 
-    // Sky gradient base
     const skyGrad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
     skyGrad.addColorStop(0, palette.skyTop);
     skyGrad.addColorStop(1, palette.skyBottom);
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
 
-    // Matte-painted dynasty backdrop with subtle atmospheric grading
     if (this.bgReady && this.bgImage) {
       ctx.save();
-      ctx.globalAlpha = 0.64;
+      ctx.globalAlpha = 0.62;
       const imgAspect = this.bgImage.width / this.bgImage.height;
       const targetAspect = WORLD_WIDTH / GROUND_Y;
       let drawW = WORLD_WIDTH;
@@ -1181,22 +1241,19 @@ export class SiegeEngine {
       ctx.drawImage(this.bgImage, dx, dy, drawW, drawH);
       ctx.restore();
 
-      // Atmospheric depth veil so foreground masonry & trajectory stay razor legible
       const veil = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
-      veil.addColorStop(0, 'rgba(7, 21, 16, 0.42)');
-      veil.addColorStop(0.58, 'rgba(16, 37, 30, 0.34)');
-      veil.addColorStop(1, 'rgba(7, 21, 16, 0.72)');
+      veil.addColorStop(0, 'rgba(7, 21, 16, 0.44)');
+      veil.addColorStop(0.58, 'rgba(16, 37, 30, 0.36)');
+      veil.addColorStop(1, 'rgba(7, 21, 16, 0.74)');
       ctx.fillStyle = veil;
       ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
     }
 
-    // Storm lightning flash
     if (this.lightningAlpha > 0.01) {
       ctx.fillStyle = `rgba(211, 222, 214, ${this.lightningAlpha})`;
       ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
     }
 
-    // Weather motes / storm rain
     const isStorm = this.chapter.dynastyId === 'shadow';
     ctx.save();
     for (const m of this.ambientMotes) {
@@ -1208,10 +1265,7 @@ export class SiegeEngine {
         ctx.lineTo(m.x + m.vx * 1.1, m.y + m.vy * 1.1);
         ctx.stroke();
       } else {
-        ctx.fillStyle =
-          this.chapter.dynastyId === 'princess'
-            ? `rgba(240, 243, 237, ${m.alpha * 0.55})`
-            : `rgba(168, 197, 178, ${m.alpha * 0.4})`;
+        ctx.fillStyle = `rgba(211, 222, 214, ${m.alpha * 0.45})`;
         ctx.beginPath();
         ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
         ctx.fill();
@@ -1221,9 +1275,13 @@ export class SiegeEngine {
   }
 
   private drawGroundTerrain(ctx: CanvasRenderingContext2D): void {
-    const palette = ASSET_MANIFEST.dynasties[this.chapter.dynastyId].palette;
+    const groundTop =
+      this.chapter.dynastyId === 'shadow'
+        ? '#1A2322'
+        : this.chapter.dynastyId === 'dragon'
+          ? '#2D3731'
+          : '#243F32';
 
-    // Distant stone horizon ridge
     ctx.fillStyle = 'rgba(16, 37, 30, 0.65)';
     ctx.beginPath();
     ctx.moveTo(0, GROUND_Y);
@@ -1233,15 +1291,13 @@ export class SiegeEngine {
     ctx.closePath();
     ctx.fill();
 
-    // Primary soil & bedrock embankment
     const grad = ctx.createLinearGradient(0, GROUND_Y, 0, WORLD_HEIGHT);
-    grad.addColorStop(0, palette.groundTop);
+    grad.addColorStop(0, groundTop);
     grad.addColorStop(0.28, '#13261E');
-    grad.addColorStop(1, palette.groundDeep);
+    grad.addColorStop(1, '#08120E');
     ctx.fillStyle = grad;
     ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, WORLD_HEIGHT - GROUND_Y);
 
-    // Grass / stone top edge highlight
     ctx.fillStyle =
       this.chapter.dynastyId === 'shadow'
         ? '#394644'
@@ -1250,12 +1306,12 @@ export class SiegeEngine {
           : '#3F6550';
     ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, 6);
 
-    // Castle stone plinth foundation beneath the right fortress
+    // Castle stone plinth foundation beneath the fortress
     ctx.fillStyle = '#2B3530';
-    ctx.fillRect(CASTLE_ANCHOR_X - 215, GROUND_Y, 430, 14);
-    ctx.strokeStyle = 'rgba(168, 197, 178, 0.2)';
+    ctx.fillRect(CASTLE_ANCHOR_X - 220, GROUND_Y, 440, 14);
+    ctx.strokeStyle = 'rgba(168, 197, 178, 0.22)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(CASTLE_ANCHOR_X - 215, GROUND_Y, 430, 14);
+    ctx.strokeRect(CASTLE_ANCHOR_X - 220, GROUND_Y, 440, 14);
 
     // Left trebuchet timber & stone platform
     ctx.fillStyle = '#3B342B';
@@ -1265,6 +1321,282 @@ export class SiegeEngine {
     ctx.strokeRect(118, GROUND_Y - 24, 154, 24);
   }
 
+  private drawLauncher(ctx: CanvasRenderingContext2D, now: number): void {
+    if (this.launcherId === 'siege_carriage') {
+      this.drawSiegeCarriage(ctx, now);
+    } else if (this.launcherId === 'torsion_catapult') {
+      this.drawTorsionCatapult(ctx);
+    } else {
+      this.drawTrebuchet(ctx);
+    }
+  }
+
+  /**
+   * Renders the Iron War Carriage inspired by `/public/launcher.jpg`:
+   * heavy timber/iron chassis, ember-spoked siege wheels, spiked A-frame gantry,
+   * chains, crimson war banner, and elevating iron-banded barrel.
+   */
+  private drawSiegeCarriage(ctx: CanvasRenderingContext2D, now: number): void {
+    const baseX = 195;
+    const baseY = GROUND_Y - 24;
+    const recoilShift = this.armRecoil * 14;
+    const cx = baseX - recoilShift;
+
+    ctx.save();
+
+    // Rear crimson war banner pole & tattered pennant
+    const poleX = cx - 48;
+    const poleTop = baseY - 102;
+    ctx.strokeStyle = '#3C3530';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(poleX, baseY - 24);
+    ctx.lineTo(poleX, poleTop);
+    ctx.stroke();
+
+    const wave = Math.sin(now * 0.004) * 3;
+    ctx.fillStyle = '#7C2B25';
+    ctx.beginPath();
+    ctx.moveTo(poleX, poleTop + 2);
+    ctx.lineTo(poleX - 30, poleTop + 7 + wave);
+    ctx.lineTo(poleX - 22, poleTop + 14 + wave * 0.6);
+    ctx.lineTo(poleX - 32, poleTop + 21 + wave);
+    ctx.lineTo(poleX, poleTop + 23);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#3F1613';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Heavy iron-rimmed carriage deck
+    ctx.fillStyle = '#4B392B';
+    ctx.fillRect(cx - 52, baseY - 30, 108, 13);
+    ctx.strokeStyle = '#25292B';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 52, baseY - 30, 108, 13);
+
+    // Spiked A-frame timber & iron gantry
+    ctx.strokeStyle = '#604530';
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 34, baseY - 28);
+    ctx.lineTo(cx - 10, baseY - 82);
+    ctx.lineTo(cx + 26, baseY - 82);
+    ctx.lineTo(cx + 42, baseY - 28);
+    ctx.stroke();
+
+    // Iron top cap & forward ram spikes on gantry
+    ctx.fillStyle = '#2F363A';
+    ctx.fillRect(cx - 16, baseY - 88, 48, 11);
+    ctx.strokeStyle = '#6C7A82';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(cx - 16, baseY - 88, 48, 11);
+
+    ctx.fillStyle = '#4E585E';
+    ctx.beginPath();
+    ctx.moveTo(cx + 32, baseY - 86);
+    ctx.lineTo(cx + 44, baseY - 82);
+    ctx.lineTo(cx + 32, baseY - 78);
+    ctx.closePath();
+    ctx.fill();
+
+    // Elevating heavy iron-banded barrel / bombard
+    const rad = (this.angleDeg * Math.PI) / 180;
+    const pivotX = cx + 6;
+    const pivotY = baseY - 48;
+
+    ctx.save();
+    ctx.translate(pivotX, pivotY);
+    ctx.rotate(-rad);
+
+    // Timber & iron-plated barrel body
+    ctx.fillStyle = '#5B402A';
+    ctx.beginPath();
+    ctx.moveTo(-30, -13);
+    ctx.lineTo(38, -9);
+    ctx.lineTo(42, 9);
+    ctx.lineTo(-30, 13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#23282A';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Heavy iron barrel bands + conical iron breech spike
+    ctx.fillStyle = '#333B3F';
+    ctx.fillRect(-16, -12, 8, 24);
+    ctx.fillRect(10, -10.5, 8, 21);
+    ctx.fillRect(34, -10, 8, 20);
+
+    ctx.beginPath();
+    ctx.moveTo(-30, -13);
+    ctx.lineTo(-50, 0);
+    ctx.lineTo(-30, 13);
+    ctx.closePath();
+    ctx.fillStyle = '#3F484D';
+    ctx.fill();
+    ctx.strokeStyle = '#738189';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Suspension chain from gantry top to barrel
+    ctx.restore();
+    ctx.strokeStyle = '#7C888F';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.moveTo(cx + 12, baseY - 78);
+    ctx.lineTo(pivotX + Math.cos(rad) * 18, pivotY - Math.sin(rad) * 18);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Three forge-ember spoked wheels (matching launcher.jpg)
+    const drawEmberWheel = (wx: number, wy: number, r: number) => {
+      ctx.save();
+      ctx.translate(wx, wy);
+
+      // Subtle warm forge glow
+      const glow = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.25);
+      glow.addColorStop(0, 'rgba(224, 122, 63, 0.28)');
+      glow.addColorStop(1, 'rgba(224, 122, 63, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.25, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Glowing ember spokes
+      ctx.strokeStyle = '#D97B3E';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 - recoilShift * 0.12;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * (r - 2), Math.sin(a) * (r - 2));
+        ctx.stroke();
+      }
+
+      // Outer iron rim + inner ember ring
+      ctx.strokeStyle = '#2B3134';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#E08C4B';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, r - 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Iron axle hub
+      ctx.fillStyle = '#B9A47A';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawEmberWheel(cx - 32, baseY - 17, 17);
+    drawEmberWheel(cx + 4, baseY - 12, 11);
+    drawEmberWheel(cx + 38, baseY - 17, 17);
+
+    // Loaded projectile & aim guide at muzzle origin
+    if (this.ammo[this.selectedProjectile] > 0 && this.armRecoil < 0.25 && !this.finished) {
+      const spec = PROJECTILES[this.selectedProjectile];
+      this.drawProjectileOrb(ctx, LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y, spec.radius * 0.9, this.selectedProjectile);
+
+      const len = 36 + (this.powerPercent / 100) * 44;
+      const tipX = LAUNCH_ORIGIN_X + Math.cos(rad) * len;
+      const tipY = LAUNCH_ORIGIN_Y - Math.sin(rad) * len;
+      ctx.strokeStyle = 'rgba(240, 243, 237, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawTorsionCatapult(ctx: CanvasRenderingContext2D): void {
+    const baseX = 195;
+    const baseY = GROUND_Y - 24;
+    const pivotX = baseX + 6;
+    const pivotY = baseY - 30;
+
+    ctx.save();
+
+    // Heavy wheeled timber chassis
+    ctx.fillStyle = '#5B402A';
+    ctx.fillRect(baseX - 46, baseY - 24, 92, 12);
+    ctx.strokeStyle = '#2B1D12';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(baseX - 46, baseY - 24, 92, 12);
+
+    // Uprights & crossbar stop
+    ctx.strokeStyle = '#6D4C32';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(baseX + 18, baseY - 22);
+    ctx.lineTo(baseX + 18, baseY - 68);
+    ctx.lineTo(baseX - 6, baseY - 68);
+    ctx.lineTo(baseX - 18, baseY - 22);
+    ctx.stroke();
+
+    // Torsion throwing spoon arm
+    const aimRad = (this.angleDeg * Math.PI) / 180;
+    const armAngle = -Math.PI * 0.78 + (aimRad - 0.5) * 0.36 + this.armRecoil * 1.45;
+    ctx.save();
+    ctx.translate(pivotX, pivotY);
+    ctx.rotate(armAngle);
+    ctx.fillStyle = '#825B3B';
+    ctx.fillRect(-10, -4, 78, 8);
+    ctx.fillStyle = '#3A4246';
+    ctx.beginPath();
+    ctx.arc(68, 0, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Torsion rope skein coil
+    ctx.fillStyle = '#B9A47A';
+    ctx.beginPath();
+    ctx.arc(pivotX, pivotY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#3B2D1F';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Iron-rimmed timber wheels
+    [-30, 30].forEach((ox) => {
+      ctx.fillStyle = '#4B3624';
+      ctx.beginPath();
+      ctx.arc(baseX + ox, baseY - 12, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#2F363A';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    });
+
+    if (this.ammo[this.selectedProjectile] > 0 && this.armRecoil < 0.25 && !this.finished) {
+      const spec = PROJECTILES[this.selectedProjectile];
+      this.drawProjectileOrb(ctx, LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y, spec.radius * 0.92, this.selectedProjectile);
+
+      const len = 36 + (this.powerPercent / 100) * 44;
+      const tipX = LAUNCH_ORIGIN_X + Math.cos(aimRad) * len;
+      const tipY = LAUNCH_ORIGIN_Y - Math.sin(aimRad) * len;
+      ctx.strokeStyle = 'rgba(240, 243, 237, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   private drawTrebuchet(ctx: CanvasRenderingContext2D): void {
     const baseX = 195;
     const baseY = GROUND_Y - 24;
@@ -1272,8 +1604,6 @@ export class SiegeEngine {
     const pivotY = baseY - 56;
 
     ctx.save();
-
-    // A-frame heavy timber trestle
     ctx.strokeStyle = '#5D4029';
     ctx.lineWidth = 9;
     ctx.lineCap = 'round';
@@ -1283,7 +1613,6 @@ export class SiegeEngine {
     ctx.lineTo(baseX + 46, baseY);
     ctx.stroke();
 
-    // Cross-brace & iron plates
     ctx.strokeStyle = '#795538';
     ctx.lineWidth = 5;
     ctx.beginPath();
@@ -1291,7 +1620,6 @@ export class SiegeEngine {
     ctx.lineTo(baseX + 30, baseY - 24);
     ctx.stroke();
 
-    // Throwing arm rotation driven by aim angle + launch swing recoil
     const aimRad = (this.angleDeg * Math.PI) / 180;
     const armAngle = -Math.PI * 0.72 + (aimRad - 0.5) * 0.4 + this.armRecoil * 1.65;
 
@@ -1299,28 +1627,24 @@ export class SiegeEngine {
     ctx.translate(pivotX, pivotY);
     ctx.rotate(armAngle);
 
-    // Main beam
     ctx.fillStyle = '#825B3B';
     ctx.fillRect(-26, -4.5, 96, 9);
     ctx.strokeStyle = '#3D2919';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(-26, -4.5, 96, 9);
 
-    // Heavy iron counterweight box at short end
     ctx.fillStyle = '#363E42';
     ctx.fillRect(-38, -12, 22, 24);
     ctx.strokeStyle = '#B9A47A';
     ctx.lineWidth = 1.2;
     ctx.strokeRect(-38, -12, 22, 24);
 
-    // Sling cup at long end
     ctx.fillStyle = '#4B3624';
     ctx.beginPath();
     ctx.arc(70, 0, 8, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Iron axle hub
     ctx.fillStyle = '#B9A47A';
     ctx.beginPath();
     ctx.arc(pivotX, pivotY, 6, 0, Math.PI * 2);
@@ -1329,12 +1653,10 @@ export class SiegeEngine {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Loaded projectile resting at launch origin when ready
     if (this.ammo[this.selectedProjectile] > 0 && this.armRecoil < 0.25 && !this.finished) {
       const spec = PROJECTILES[this.selectedProjectile];
       this.drawProjectileOrb(ctx, LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y, spec.radius * 0.92, this.selectedProjectile);
 
-      // Subtle aim vector arrow
       const rad = (this.angleDeg * Math.PI) / 180;
       const len = 36 + (this.powerPercent / 100) * 44;
       const tipX = LAUNCH_ORIGIN_X + Math.cos(rad) * len;
@@ -1367,151 +1689,379 @@ export class SiegeEngine {
 
   private drawCastleBlocks(ctx: CanvasRenderingContext2D, now: number): void {
     for (const body of this.castleBodies) {
-      const meta = this.blockMetaMap.get(body.id);
-      if (!meta || meta.destroyed) continue;
-      const spec = MATERIALS[meta.material];
-      const hpRatio = meta.hp / meta.maxHp;
+      const comp = this.componentMap.get(body.id);
+      if (!comp || comp.destroyed) continue;
+      const mat = MATERIALS[comp.material];
+      const stage: DamageStage = getDamageStage(comp.hp, comp.maxHp);
 
       ctx.save();
-      ctx.translate(body.position.x, body.position.y);
+      const jitterX =
+        stage === 'critical' && !this.settings.reducedMotion ? (Math.random() - 0.5) * 0.9 : 0;
+      ctx.translate(body.position.x + jitterX, body.position.y);
       ctx.rotate(body.angle);
 
-      let fill = spec.colors.base;
-      if (hpRatio < 0.38) fill = spec.colors.critical;
-      else if (hpRatio < 0.72) fill = spec.colors.damaged;
+      let fill = mat.colors.base;
+      if (stage === 'critical') fill = mat.colors.critical;
+      else if (stage === 'deep') fill = mat.colors.damaged;
 
-      if (meta.hitFlashUntil > now) {
+      if (comp.hitFlashUntil > now) {
         fill = '#E8EFE9';
       }
 
-      if (meta.shape === 'roof') {
-        // Pitched medieval roof triangle
+      if (comp.shape === 'roof') {
         ctx.beginPath();
-        ctx.moveTo(-meta.w / 2, meta.h / 3);
-        ctx.lineTo(meta.w / 2, meta.h / 3);
-        ctx.lineTo(0, (-2 * meta.h) / 3);
+        ctx.moveTo(-comp.w / 2, comp.h / 3);
+        ctx.lineTo(comp.w / 2, comp.h / 3);
+        ctx.lineTo(0, (-2 * comp.h) / 3);
         ctx.closePath();
         ctx.fillStyle = fill;
         ctx.fill();
-        ctx.strokeStyle = spec.colors.mortar;
+        ctx.strokeStyle = mat.colors.mortar;
         ctx.lineWidth = 1.6;
         ctx.stroke();
 
-        // Slate shingle rows
         ctx.strokeStyle = 'rgba(240, 243, 237, 0.16)';
         ctx.lineWidth = 1;
         for (let r = -1; r <= 1; r++) {
-          const ry = r * (meta.h * 0.22);
-          const halfSpan = ((ry + (2 * meta.h) / 3) / meta.h) * (meta.w / 2);
+          const ry = r * (comp.h * 0.22);
+          const halfSpan = ((ry + (2 * comp.h) / 3) / comp.h) * (comp.w / 2);
           ctx.beginPath();
           ctx.moveTo(-halfSpan * 0.85, ry);
           ctx.lineTo(halfSpan * 0.85, ry);
           ctx.stroke();
         }
       } else {
-        const hw = meta.w / 2;
-        const hh = meta.h / 2;
+        const hw = comp.w / 2;
+        const hh = comp.h / 2;
 
         ctx.fillStyle = fill;
-        ctx.fillRect(-hw, -hh, meta.w, meta.h);
+        ctx.fillRect(-hw, -hh, comp.w, comp.h);
 
         // Top bevel highlight
-        ctx.fillStyle = spec.colors.highlight;
-        ctx.globalAlpha = 0.28;
-        ctx.fillRect(-hw + 1, -hh + 1, meta.w - 2, Math.min(4, meta.h * 0.22));
+        ctx.fillStyle = mat.colors.highlight;
+        ctx.globalAlpha = 0.26;
+        ctx.fillRect(-hw + 1, -hh + 1, comp.w - 2, Math.min(4, comp.h * 0.22));
         ctx.globalAlpha = 1;
 
-        // Material-specific architectural detailing
-        if (meta.material === 'stone' || meta.material === 'limestone' || meta.material === 'reinforced_stone') {
-          ctx.strokeStyle = spec.colors.mortar;
-          ctx.lineWidth = 1;
-          const rows = Math.max(1, Math.floor(meta.h / 20));
-          for (let r = 1; r < rows; r++) {
-            const ry = -hh + (meta.h / rows) * r;
-            ctx.beginPath();
-            ctx.moveTo(-hw, ry);
-            ctx.lineTo(hw, ry);
-            ctx.stroke();
-          }
-          if (meta.w > 34) {
-            ctx.beginPath();
-            ctx.moveTo(0, -hh);
-            ctx.lineTo(0, hh);
-            ctx.stroke();
-          }
-        } else if (meta.material === 'brick') {
-          ctx.strokeStyle = spec.colors.mortar;
-          ctx.lineWidth = 1;
-          for (let y = -hh + 8; y < hh; y += 8) {
-            ctx.beginPath();
-            ctx.moveTo(-hw, y);
-            ctx.lineTo(hw, y);
-            ctx.stroke();
-          }
-        } else if (meta.material === 'wood') {
-          ctx.strokeStyle = 'rgba(40, 24, 12, 0.35)';
-          ctx.lineWidth = 1;
-          if (meta.w > meta.h) {
-            ctx.beginPath();
-            ctx.moveTo(-hw + 3, 0);
-            ctx.lineTo(hw - 3, 0);
-            ctx.stroke();
-          } else {
-            ctx.beginPath();
-            ctx.moveTo(0, -hh + 3);
-            ctx.lineTo(0, hh - 3);
-            ctx.stroke();
-          }
-        } else if (meta.material === 'iron') {
-          // Forged iron rivets
-          ctx.fillStyle = '#8FA1AA';
-          const rx = hw - 5;
-          const ry = hh - 5;
-          [
-            [-rx, -ry],
-            [rx, -ry],
-            [-rx, ry],
-            [rx, ry],
-          ].forEach(([px, py]) => {
-            ctx.beginPath();
-            ctx.arc(px, py, 1.8, 0, Math.PI * 2);
-            ctx.fill();
-          });
+        this.drawMaterialTexture(ctx, comp, hw, hh, mat.colors.mortar);
+        this.drawRoleArchitecturalDetails(ctx, comp, hw, hh, mat.colors.mortar);
+
+        if (comp.frostedUntil > now) {
+          ctx.fillStyle = 'rgba(159, 216, 236, 0.28)';
+          ctx.fillRect(-hw, -hh, comp.w, comp.h);
         }
 
-        // Frosted brittle glaze
-        if (meta.frosted) {
-          ctx.fillStyle = 'rgba(159, 216, 236, 0.26)';
-          ctx.fillRect(-hw, -hh, meta.w, meta.h);
+        if (comp.burningUntil > now) {
+          ctx.fillStyle = 'rgba(224, 122, 63, 0.34)';
+          ctx.fillRect(-hw, -hh, comp.w, comp.h);
         }
 
-        // Burning ember overlay
-        if (meta.burningUntil > now) {
-          ctx.fillStyle = 'rgba(224, 122, 63, 0.32)';
-          ctx.fillRect(-hw, -hh, meta.w, meta.h);
-        }
+        this.drawProgressiveCracks(ctx, stage, hw, hh);
 
-        // Progressive structural crack fractures
-        if (hpRatio < 0.72) {
-          ctx.strokeStyle = '#0B120E';
-          ctx.lineWidth = hpRatio < 0.38 ? 1.8 : 1.1;
-          ctx.beginPath();
-          ctx.moveTo(-hw * 0.45, -hh * 0.6);
-          ctx.lineTo(0, -hh * 0.1);
-          ctx.lineTo(hw * 0.35, hh * 0.45);
-          if (hpRatio < 0.38) {
-            ctx.moveTo(hw * 0.4, -hh * 0.4);
-            ctx.lineTo(-hw * 0.1, hh * 0.1);
-            ctx.lineTo(-hw * 0.5, hh * 0.65);
-          }
-          ctx.stroke();
+        // Hovered target highlight border
+        if (this.hoveredBodyId === body.id) {
+          ctx.strokeStyle = '#B9A47A';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(-hw, -hh, comp.w, comp.h);
+        } else {
+          ctx.strokeStyle = stage === 'critical' ? '#C28D52' : mat.colors.mortar;
+          ctx.lineWidth = 1.3;
+          ctx.strokeRect(-hw, -hh, comp.w, comp.h);
         }
-
-        ctx.strokeStyle = spec.colors.mortar;
-        ctx.lineWidth = 1.3;
-        ctx.strokeRect(-hw, -hh, meta.w, meta.h);
       }
 
+      ctx.restore();
+    }
+  }
+
+  private drawMaterialTexture(
+    ctx: CanvasRenderingContext2D,
+    comp: WallComponentState,
+    hw: number,
+    hh: number,
+    mortarColor: string,
+  ): void {
+    const kind = MATERIALS[comp.material].textureKind;
+
+    if (kind === 'timber') {
+      ctx.strokeStyle = 'rgba(34, 20, 10, 0.42)';
+      ctx.lineWidth = 1;
+      if (comp.w > comp.h) {
+        for (let y = -hh + 6; y < hh; y += 6) {
+          ctx.beginPath();
+          ctx.moveTo(-hw + 2, y);
+          ctx.lineTo(hw - 2, y);
+          ctx.stroke();
+        }
+      } else {
+        for (let x = -hw + 6; x < hw; x += 6) {
+          ctx.beginPath();
+          ctx.moveTo(x, -hh + 2);
+          ctx.lineTo(x, hh - 2);
+          ctx.stroke();
+        }
+      }
+      // Cross timber brace on palisades
+      if (comp.role === 'palisade' || comp.role === 'support') {
+        ctx.fillStyle = 'rgba(38, 24, 14, 0.4)';
+        ctx.fillRect(-hw + 2, -3, comp.w - 4, 6);
+      }
+    } else if (kind === 'brick') {
+      ctx.strokeStyle = mortarColor;
+      ctx.lineWidth = 1;
+      const rowH = 9;
+      let row = 0;
+      for (let y = -hh + rowH; y < hh; y += rowH) {
+        ctx.beginPath();
+        ctx.moveTo(-hw, y);
+        ctx.lineTo(hw, y);
+        ctx.stroke();
+        const offset = (row % 2) * 9;
+        for (let x = -hw + offset + 9; x < hw; x += 18) {
+          ctx.beginPath();
+          ctx.moveTo(x, y - rowH);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+        }
+        row++;
+      }
+    } else if (kind === 'iron') {
+      // Diagonal structural rib + forged rivets
+      ctx.strokeStyle = 'rgba(20, 26, 30, 0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 4, -hh + 4);
+      ctx.lineTo(hw - 4, hh - 4);
+      ctx.stroke();
+
+      ctx.fillStyle = '#8FA1AA';
+      const rx = Math.max(2, hw - 5);
+      const ry = Math.max(2, hh - 5);
+      [
+        [-rx, -ry],
+        [rx, -ry],
+        [-rx, ry],
+        [rx, ry],
+      ].forEach(([px, py]) => {
+        ctx.beginPath();
+        ctx.arc(px, py, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    } else if (kind === 'obsidian') {
+      // Dark crystalline bevel facets
+      ctx.strokeStyle = 'rgba(145, 163, 166, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 4, -hh + 4);
+      ctx.lineTo(0, 0);
+      ctx.lineTo(hw - 4, -hh + 4);
+      ctx.stroke();
+    } else {
+      // Ashlar / granite / limestone / moss_stone / basalt courses
+      ctx.strokeStyle = mortarColor;
+      ctx.lineWidth = 1;
+      const rows = Math.max(2, Math.floor(comp.h / 18));
+      for (let r = 1; r < rows; r++) {
+        const ry = -hh + (comp.h / rows) * r;
+        ctx.beginPath();
+        ctx.moveTo(-hw, ry);
+        ctx.lineTo(hw, ry);
+        ctx.stroke();
+      }
+      if (comp.w > 34) {
+        ctx.beginPath();
+        ctx.moveTo(0, -hh);
+        ctx.lineTo(0, hh);
+        ctx.stroke();
+      }
+
+      if (kind === 'moss_stone') {
+        ctx.fillStyle = 'rgba(65, 102, 74, 0.42)';
+        ctx.fillRect(-hw + 2, -hh + 2, Math.min(14, comp.w * 0.35), 4);
+        ctx.fillRect(hw - Math.min(16, comp.w * 0.35), hh - 6, Math.min(14, comp.w * 0.35), 4);
+      }
+    }
+  }
+
+  private drawRoleArchitecturalDetails(
+    ctx: CanvasRenderingContext2D,
+    comp: WallComponentState,
+    hw: number,
+    hh: number,
+    mortarColor: string,
+  ): void {
+    if (comp.role === 'gate') {
+      // Arched medieval timber gate with iron portcullis bars
+      ctx.fillStyle = 'rgba(20, 14, 10, 0.55)';
+      ctx.beginPath();
+      ctx.arc(0, -hh + hw * 0.75, hw * 0.55, Math.PI, 0);
+      ctx.lineTo(hw * 0.55, hh);
+      ctx.lineTo(-hw * 0.55, hh);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#6A757A';
+      ctx.lineWidth = 1.5;
+      for (let x = -hw * 0.35; x <= hw * 0.35; x += hw * 0.35) {
+        ctx.beginPath();
+        ctx.moveTo(x, -hh + 8);
+        ctx.lineTo(x, hh - 2);
+        ctx.stroke();
+      }
+    } else if (comp.role === 'tower' || comp.role === 'main_tower') {
+      // Arrow-slit / arched embrasure window
+      ctx.fillStyle = '#0D1714';
+      ctx.fillRect(-3.5, -10, 7, 18);
+      ctx.beginPath();
+      ctx.arc(0, -10, 3.5, Math.PI, 0);
+      ctx.fill();
+
+      // Top parapet trim
+      ctx.fillStyle = mortarColor;
+      ctx.fillRect(-hw, -hh, comp.w, 4);
+    } else if (comp.role === 'battlement') {
+      ctx.fillStyle = '#182420';
+      ctx.fillRect(-hw * 0.35, -hh, comp.w * 0.22, 5);
+      ctx.fillRect(hw * 0.13, -hh, comp.w * 0.22, 5);
+    }
+  }
+
+  private drawProgressiveCracks(
+    ctx: CanvasRenderingContext2D,
+    stage: DamageStage,
+    hw: number,
+    hh: number,
+  ): void {
+    if (stage === 'intact') return;
+
+    ctx.save();
+    ctx.strokeStyle = '#0A100D';
+    ctx.lineCap = 'round';
+
+    // Stage: light (51-75%) — hairline cracks
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.42, -hh * 0.55);
+    ctx.lineTo(-hw * 0.12, -hh * 0.12);
+    ctx.lineTo(hw * 0.18, hh * 0.25);
+    ctx.stroke();
+
+    if (stage === 'deep' || stage === 'critical') {
+      // Stage: deep (26-50%) — wider secondary branching cracks + chipped corner
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(hw * 0.46, -hh * 0.45);
+      ctx.lineTo(hw * 0.05, hh * 0.08);
+      ctx.lineTo(-hw * 0.38, hh * 0.58);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(7, 21, 16, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(hw, -hh);
+      ctx.lineTo(hw - 7, -hh);
+      ctx.lineTo(hw, -hh + 7);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    if (stage === 'critical') {
+      // Stage: critical (1-25%) — heavy structural split & amber-copper warning fissure
+      ctx.strokeStyle = '#C28D52';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.65, hh * 0.1);
+      ctx.lineTo(0, -hh * 0.05);
+      ctx.lineTo(hw * 0.65, hh * 0.32);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawDecorativeBanners(ctx: CanvasRenderingContext2D): void {
+    for (const banner of this.banners) {
+      const parent = this.castleBodies.find((b) => b.id === banner.attachedBodyId);
+      const comp = this.componentMap.get(banner.attachedBodyId);
+      if (!parent || !comp || comp.destroyed) continue;
+
+      ctx.save();
+      ctx.translate(parent.position.x, parent.position.y);
+      ctx.rotate(parent.angle);
+
+      const poleX = 0;
+      const poleBottom = -comp.h / 2;
+      const poleTop = poleBottom - 26;
+
+      ctx.strokeStyle = '#B9A47A';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(poleX, poleBottom);
+      ctx.lineTo(poleX, poleTop);
+      ctx.stroke();
+
+      ctx.fillStyle = banner.color;
+      ctx.beginPath();
+      ctx.moveTo(poleX, poleTop + 1);
+      ctx.lineTo(poleX + 22, poleTop + 5);
+      ctx.lineTo(poleX + 16, poleTop + 10);
+      ctx.lineTo(poleX + 22, poleTop + 15);
+      ctx.lineTo(poleX, poleTop + 17);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(240, 243, 237, 0.35)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Displays wall health bars ONLY when the player hovers/targets a structure
+   * or shortly after the structure receives damage (never clutters the whole castle).
+   */
+  private drawSelectiveHealthBars(ctx: CanvasRenderingContext2D, now: number): void {
+    for (const body of this.castleBodies) {
+      const comp = this.componentMap.get(body.id);
+      if (!comp || comp.destroyed) continue;
+
+      const isHovered = this.hoveredBodyId === body.id;
+      const recentlyHit = comp.lastDamagedAt > 0 && now - comp.lastDamagedAt < 2800;
+      if (!isHovered && !recentlyHit) continue;
+
+      const ratio = Math.max(0, Math.min(1, comp.hp / comp.maxHp));
+      const stage = getDamageStage(comp.hp, comp.maxHp);
+      const barColor =
+        stage === 'intact'
+          ? '#739B76'
+          : stage === 'light'
+            ? '#B9A47A'
+            : stage === 'deep'
+              ? '#C28D52'
+              : '#A94B43';
+
+      const barW = Math.max(38, Math.min(72, comp.w));
+      const barH = 5;
+      const bx = body.position.x - barW / 2;
+      const by = body.bounds.min.y - 12;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(7, 21, 16, 0.88)';
+      ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+
+      ctx.fillStyle = barColor;
+      ctx.fillRect(bx, by, barW * ratio, barH);
+
+      if (isHovered) {
+        ctx.font = '600 10px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#F0F3ED';
+        ctx.fillText(
+          `${comp.wallTypeName} · ${Math.ceil(comp.hp)}/${comp.maxHp} HP`,
+          body.position.x,
+          by - 5,
+        );
+      }
       ctx.restore();
     }
   }
@@ -1522,7 +2072,6 @@ export class SiegeEngine {
       if (!meta) continue;
       const spec = PROJECTILES[meta.projectileId];
 
-      // Motion trail
       if (meta.trail.length > 2) {
         ctx.save();
         ctx.strokeStyle = spec.trailColor;
@@ -1560,11 +2109,10 @@ export class SiegeEngine {
     ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(7, 21, 16, 0.7)';
+    ctx.strokeStyle = 'rgba(7, 21, 16, 0.72)';
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // Subtle visual band for reinforced stone
     if (id === 'reinforced_stone') {
       ctx.strokeStyle = '#B9A47A';
       ctx.lineWidth = 2;
@@ -1586,7 +2134,9 @@ export class SiegeEngine {
       ctx.translate(p.x, p.y);
       ctx.rotate(p.rotation);
       ctx.fillStyle = p.color;
-      if (p.shape === 'chunk') {
+      if (p.shape === 'splinter') {
+        ctx.fillRect(-p.size / 2, -1.6, p.size, 3.2);
+      } else if (p.shape === 'chunk') {
         ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.78);
       } else {
         ctx.beginPath();
@@ -1600,10 +2150,12 @@ export class SiegeEngine {
 
   private drawFloatingScores(ctx: CanvasRenderingContext2D): void {
     ctx.save();
-    ctx.font = '600 13px Manrope, sans-serif';
     ctx.textAlign = 'center';
     for (const f of this.floatingScores) {
       ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
+      ctx.font = f.major ? '700 13px Manrope, sans-serif' : '600 12px Manrope, sans-serif';
+      ctx.fillStyle = 'rgba(7, 21, 16, 0.75)';
+      ctx.fillText(f.text, f.x + 1, f.y + 1);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, f.x, f.y);
     }

@@ -154,7 +154,7 @@ export function AboutProjectPage() {
                 Campaign Blueprints & Material Registry
               </text>
               <text x="222" y="270" textAnchor="middle" fill="#A8C5B2" fontSize="11">
-                4 Dynasties · 12 Castle Blueprints · 7 Materials · 6 Projectiles
+                4 Dynasties · 12 Castle Blueprints · 12 Wall Types · 6 Projectiles
               </text>
 
               <rect x="455" y="224" width="405" height="64" rx="6" fill="#071510" stroke="#23483A" />
@@ -224,10 +224,10 @@ export function AboutProjectPage() {
               </h3>
               <p className="mt-2 text-xs leading-relaxed text-[#D3DED6]/85">
                 Each fortress is assembled from modular pillars, lintels, walls, gates, and pitched
-                roof polygons across seven materials (Timber, Limestone, Brick, Cut Stone,
-                Reinforced Basalt, Forged Iron, Royal Slate). Blocks transition visually through
-                Normal (&gt;72% HP), Damaged (38–72% HP), Critical (&lt;38% HP), and Destroyed
-                states, spawning rigid debris fragments and dust plumes upon structural failure.
+                roof polygons across twelve defensive wall tiers (Wooden Palisade through Imperial
+                Dynasty Wall). Blocks transition visually through Intact (76–100% HP), Light Cracks
+                (51–75%), Deep Cracks (26–50%), Critical (1–25%), and Destroyed (0%) states,
+                spawning rigid debris fragments and dust plumes upon structural failure.
               </p>
             </div>
             <div className="rounded-lg border border-[#23483A] bg-[#10251E]/75 p-5">

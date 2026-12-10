@@ -146,10 +146,13 @@ export function ProfilePage() {
           </div>
           <div>
             <p className="text-[11px] tracking-[0.14em] text-[#A8C5B2] uppercase">
-              Projectiles Launched
+              Walls & Towers Fallen
             </p>
             <p className="font-manrope mt-1 text-3xl font-semibold text-[#F0F3ED] tabular-nums">
-              {progress.totalProjectilesLaunched}
+              {progress.totalWallsDestroyed + progress.totalTowersDestroyed}
+            </p>
+            <p className="mt-0.5 text-xs text-[#A8C5B2] tabular-nums">
+              {progress.totalWallsDestroyed} walls · {progress.totalTowersDestroyed} towers
             </p>
           </div>
         </section>
@@ -187,6 +190,7 @@ export function ProfilePage() {
                     {chaps.map((c) => {
                       const unlocked = progress.unlockedChapters.includes(c.id);
                       const best = progress.bestScoresByChapter[c.id] ?? 0;
+                      const bestPct = progress.bestDestructionByChapter[c.id] ?? 0;
                       const stars = progress.starsByChapter[c.id] ?? 0;
                       return (
                         <div
@@ -206,6 +210,9 @@ export function ProfilePage() {
                             Ch. {c.code} · {c.title}
                           </button>
                           <div className="flex items-center gap-3 tabular-nums">
+                            {bestPct > 0 && (
+                              <span className="text-[11px] text-[#527563]">{bestPct.toFixed(0)}%</span>
+                            )}
                             <span className="text-[#A8C5B2]">
                               {best > 0 ? best.toLocaleString() : '—'}
                             </span>
