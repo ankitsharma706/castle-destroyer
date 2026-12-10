@@ -6,6 +6,7 @@ import { soundEngine } from '../audio/soundEngine';
 import { Castle3DViewer } from '../components/Castle3DViewer';
 import { TopNav } from '../components/TopNav';
 import { getChapterById, getDynastyById } from '../data/campaign';
+import { LAUNCHER_ORDER, LAUNCHERS } from '../data/launchers';
 import { PROJECTILES, PROJECTILE_ORDER } from '../data/projectiles';
 import { useGameStore } from '../store/useGameStore';
 
@@ -17,6 +18,7 @@ export function ChapterBriefingPage() {
   const dynasty = getDynastyById(chapter.dynastyId);
   const progress = useGameStore((s) => s.progress);
   const setChapterBackdrop = useGameStore((s) => s.setChapterBackdrop);
+  const setSelectedLauncher = useGameStore((s) => s.setSelectedLauncher);
 
   const unlocked = progress.unlockedChapters.includes(chapter.id);
   const bestScore = progress.bestScoresByChapter[chapter.id] ?? 0;
@@ -86,6 +88,70 @@ export function ChapterBriefingPage() {
                   </span>
                 </span>
               )}
+            </div>
+
+            {/* Siege Launcher Type Selector (featuring /public/launcher.jpg) */}
+            <div className="mt-4 rounded-lg border border-[#23483A] bg-[#10251E]/85 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-medium tracking-[0.16em] text-[#B9A47A] uppercase">
+                    Siege Launcher Engine
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#D3DED6]">
+                    Active Launcher:{' '}
+                    <strong className="text-[#F0F3ED]">
+                      {LAUNCHERS[progress.selectedLauncher].name}
+                    </strong>
+                  </p>
+                </div>
+                <span className="text-[11px] text-[#A8C5B2]">
+                  {LAUNCHERS[progress.selectedLauncher].tacticalStrength}
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {LAUNCHER_ORDER.map((lid) => {
+                  const spec = LAUNCHERS[lid];
+                  const isActive = progress.selectedLauncher === lid;
+                  return (
+                    <button
+                      key={lid}
+                      type="button"
+                      onClick={() => setSelectedLauncher(lid)}
+                      className={`group relative overflow-hidden rounded border text-left transition-all ${
+                        isActive
+                          ? 'border-[#B9A47A] bg-[#19352B] ring-1 ring-[#B9A47A]/60'
+                          : 'border-[#23483A] bg-[#071510]/65 hover:border-[#527563]'
+                      }`}
+                    >
+                      {spec.previewImage && (
+                        <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#071510]">
+                          <img
+                            src={spec.previewImage}
+                            alt={spec.previewAlt}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
+                          />
+                        </div>
+                      )}
+                      <div className="p-2.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-xs font-medium text-[#F0F3ED]">{spec.name}</p>
+                          {isActive && (
+                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#B9A47A] text-[#071510]">
+                              <Check className="h-2.5 w-2.5 stroke-[2.5]" />
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[10px] text-[#A8C5B2]">{spec.subtitle}</p>
+                        <p className="mt-1 text-[10px] text-[#B9A47A] tabular-nums">
+                          {spec.velocityMultiplier.toFixed(2)}× Muzzle Velocity
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Dynasty & Castle Arena Background Selector */}
@@ -188,21 +254,33 @@ export function ChapterBriefingPage() {
                 </div>
               </div>
 
-              {/* Mission Objective */}
+              {/* Mission Objective & Mandatory Passing Rules */}
               <div className="mt-5">
                 <h2 className="text-xs font-medium tracking-[0.16em] text-[#A8C5B2] uppercase">
-                  Mission Objective
+                  Mandatory Mission Objectives
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-[#D3DED6]">
                   {chapter.objectiveText}
                 </p>
+                <div className="mt-3 space-y-1.5 rounded border border-[#23483A]/80 bg-[#071510]/65 p-3 text-xs text-[#D3DED6]">
+                  <p className="tabular-nums">
+                    • Reach <strong className="text-[#F0F3ED]">{chapter.requiredScore.toLocaleString()}</strong> Siege Score
+                  </p>
+                  <p className="tabular-nums">
+                    • Achieve <strong className="text-[#F0F3ED]">{chapter.requiredDestructionPercent}%</strong> Structural Destruction
+                  </p>
+                  {chapter.specialObjectives.map((obj) => (
+                    <p key={obj.id}>
+                      • <strong className="text-[#F0F3ED]">{obj.label}</strong>
+                    </p>
+                  ))}
+                </div>
                 <p className="mt-2.5 text-xs text-[#A8C5B2] tabular-nums">
-                  Star Thresholds: 1 Star at {chapter.starThresholds[0]}% · 2 Stars at{' '}
-                  {chapter.starThresholds[1]}% · 3 Stars at {chapter.starThresholds[2]}% destruction
+                  Stars: 1★ Objectives Met · 2★ {Math.max(85, chapter.requiredDestructionPercent + 5)}%+ · 3★ 95%+ & {chapter.advancedScoreTarget.toLocaleString()}+ Score
                 </p>
               </div>
 
-              {/* Available Ordnance */}
+              {/* Available Ordnance (Physical Properties vs Fictional Special Effects) */}
               <div className="mt-6">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-medium tracking-[0.16em] text-[#A8C5B2] uppercase">
@@ -226,7 +304,12 @@ export function ChapterBriefingPage() {
                             className="mt-1 h-4 w-4 shrink-0 rounded-full border"
                           />
                           <div>
-                            <p className="text-xs font-medium text-[#F0F3ED]">{spec.name}</p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-medium text-[#F0F3ED]">{spec.name}</p>
+                              <span className="text-[10px] text-[#A8C5B2]">
+                                {spec.relativeMassLabel} · {spec.impactMultiplier}× Impact
+                              </span>
+                            </div>
                             <p className="mt-0.5 text-[11px] leading-snug text-[#A8C5B2]">
                               {spec.physicalProfile}
                             </p>

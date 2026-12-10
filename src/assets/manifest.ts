@@ -38,6 +38,11 @@ export const ASSET_MANIFEST = {
     alt: 'Fortified stone bailey and keep overlooking sunlit valley farmlands',
     cropY: 0.24,
   },
+  launcher: {
+    siegeCarriage: '/launcher.jpg',
+    siegeCarriageAlt:
+      'Wheeled iron-clad medieval siege carriage with glowing ember wheels and heavy timber A-frame assaulting a cliffside fortress',
+  },
   campaign: {
     realmMap: '/src/assets/images/campaign_map_realm_1796856836951.jpg',
     realmMapAlt:
