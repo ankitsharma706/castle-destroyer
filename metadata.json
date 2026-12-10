@@ -1,0 +1,8 @@
+{
+  "name": "Castle Destroyer — The Fall of Dynasties",
+  "description": "Physics-Based Castle Destroyer — Real-time medieval siege destruction across four dynasties and twelve playable chapters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

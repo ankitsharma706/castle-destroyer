@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+:root {
+  --deep-forest: #071510;
+  --midnight-green: #10251E;
+  --emerald-shadow: #23483A;
+  --muted-sage: #527563;
+  --forest-mist: #A8C5B2;
+  --ivory-white: #F0F3ED;
+  --muted-bronze: #B9A47A;
+  --obsidian: #101714;
+  --silver-mist: #D3DED6;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--deep-forest);
+    color: var(--ivory-white);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+.font-manrope {
+  font-family: 'Manrope', system-ui, sans-serif;
+}
+
+.font-cinzel {
+  font-family: 'Cinzel', Georgia, serif;
+}
+
+.font-inter {
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom forest scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #071510;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #23483A;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #527563;
+}
+
+@keyframes slowDrift {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.55;
+  }
+  85% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(28px, -110px, 0);
+    opacity: 0;
+  }
+}
+
+.animate-drift {
+  animation: slowDrift linear infinite;
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.animate-path-flow {
+  animation: dashFlow 2.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-drift,
+  .animate-path-flow {
+    animation: none !important;
+  }
+}
+
+.reduced-motion * {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
