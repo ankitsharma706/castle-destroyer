@@ -2,20 +2,23 @@ import { TopNav } from '../components/TopNav';
 
 export function AboutProjectPage() {
   return (
-    <div className="min-h-screen bg-[#071510] text-[#F0F3ED]">
+    <div
+      style={{ backgroundImage: 'var(--bg-gradient)' }}
+      className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
+    >
       <TopNav />
 
       <main className="mx-auto max-w-5xl space-y-12 px-6 pt-24 pb-20">
         {/* Academic Title Header */}
-        <header className="border-b border-[#23483A] pb-8">
-          <p className="font-cinzel text-xs tracking-[0.28em] text-[#B9A47A]">
+        <header className="border-b border-[var(--panel-border)] pb-8">
+          <p className="font-cinzel text-xs font-semibold tracking-[0.28em] text-[var(--accent-2-ink)]">
             FINAL-YEAR COMPUTER SCIENCE PROJECT DOCUMENTATION
           </p>
-          <h1 className="font-manrope mt-3 text-3xl font-light tracking-tight text-[#F0F3ED] sm:text-4xl">
+          <h1 className="font-manrope mt-3 text-3xl font-light tracking-tight text-[var(--text)] sm:text-4xl">
             Physics-Based Castle Destroyer — Projectile Movement, Collision Detection and
             Destructible Structures
           </h1>
-          <p className="mt-3 text-sm text-[#A8C5B2]">
+          <p className="mt-3 text-sm text-[var(--text-muted)]">
             Game Edition: Castle Destroyer — The Fall of Dynasties · Real-Time 2D Rigid-Body
             Physics, 3D Architectural Reconnaissance & Calibrated Tactical Scoring
           </p>
@@ -24,8 +27,8 @@ export function AboutProjectPage() {
         {/* 1. Introduction & 2. Problem Statement */}
         <section className="grid grid-cols-1 gap-8 md:grid-cols-2">
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">01. Project Introduction</h2>
-            <p className="mt-3 text-sm leading-relaxed text-[#D3DED6]/85">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">01. Project Introduction</h2>
+            <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">
               Castle Destroyer — The Fall of Dynasties is a browser-based medieval siege simulation
               and game designed to demonstrate rigid-body physics, ballistic projectile motion,
               broad-phase and narrow-phase collision detection, and structural chain-reaction
@@ -35,8 +38,8 @@ export function AboutProjectPage() {
             </p>
           </div>
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">02. Problem Statement</h2>
-            <p className="mt-3 text-sm leading-relaxed text-[#D3DED6]/85">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">02. Problem Statement</h2>
+            <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">
               Many web-based destruction games rely on prerecorded animations, single-sprite
               hitboxes, or unstable physics stacks that collapse prior to user input or suffer from
               persistent resting-contact damage. Achieving stable pre-launch multi-story structures,
@@ -48,10 +51,10 @@ export function AboutProjectPage() {
         </section>
 
         {/* 3. Objectives & 4. Proposed Methodology */}
-        <section className="grid grid-cols-1 gap-8 border-t border-[#23483A] pt-8 md:grid-cols-2">
+        <section className="grid grid-cols-1 gap-8 border-t border-[var(--panel-border)]/65 pt-8 md:grid-cols-2">
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">03. Objectives</h2>
-            <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-[#D3DED6]/85">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">03. Objectives</h2>
+            <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-[var(--text-muted)]">
               <li>
                 Simulate projectile launch velocity, gravitational acceleration, air drag, and wind
                 forces using a fixed-timestep rigid-body physics engine.
@@ -71,8 +74,8 @@ export function AboutProjectPage() {
             </ul>
           </div>
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">04. Proposed Methodology</h2>
-            <p className="mt-3 text-sm leading-relaxed text-[#D3DED6]/85">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">04. Proposed Methodology</h2>
+            <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">
               The simulation separates the physics loop from React UI reconciliation. Matter.js runs
               inside an isolated engine controller at 60 Hz with two substeps per tick (120 Hz
               effective integration) and clamped frame delta times. Pre-launch structural settling
@@ -85,14 +88,14 @@ export function AboutProjectPage() {
         </section>
 
         {/* 5. System Architecture Diagram (Accurate SVG) */}
-        <section className="border-t border-[#23483A] pt-8">
-          <h2 className="font-cinzel text-lg text-[#F0F3ED]">05. System Architecture</h2>
-          <p className="mt-2 text-sm text-[#A8C5B2]">
+        <section className="border-t border-[var(--panel-border)]/65 pt-8">
+          <h2 className="font-cinzel text-lg text-[var(--text)]">05. System Architecture</h2>
+          <p className="mt-2 text-sm text-[var(--text-muted)]">
             Decoupled presentation, state persistence, real-time physics simulation, 3D WebGL
             reconnaissance, and server-side tactical rubric evaluation.
           </p>
 
-          <div className="mt-5 overflow-x-auto rounded-lg border border-[#23483A] bg-[#0B1914] p-5">
+          <div className="mt-5 overflow-x-auto rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] p-5 shadow-sm">
             <svg
               viewBox="0 0 880 310"
               className="w-full min-w-[680px]"
@@ -100,68 +103,68 @@ export function AboutProjectPage() {
               aria-label="System Architecture Diagram"
             >
               {/* Presentation Layer */}
-              <rect x="20" y="20" width="840" height="64" rx="6" fill="#10251E" stroke="#527563" />
-              <text x="440" y="45" textAnchor="middle" fill="#B9A47A" fontSize="11" fontFamily="Cinzel">
+              <rect x="20" y="20" width="840" height="64" rx="6" fill="var(--bg)" stroke="var(--panel-border)" strokeWidth="1.5" />
+              <text x="440" y="45" textAnchor="middle" fill="var(--accent-2-ink)" fontSize="11" fontWeight="600" fontFamily="Cinzel">
                 PRESENTATION & ROUTING LAYER (React 19 · React Router · Tailwind CSS · Motion)
               </text>
-              <text x="440" y="67" textAnchor="middle" fill="#D3DED6" fontSize="12" fontFamily="Inter">
+              <text x="440" y="67" textAnchor="middle" fill="var(--text)" fontSize="12" fontFamily="Inter">
                 Homepage · Campaign Atlas · Dynasty Intros · Chapter Briefing · Gameplay HUD · Profile · Docs
               </text>
 
               {/* Arrows down */}
-              <path d="M160 84v28M440 84v28M720 84v28" stroke="#527563" strokeWidth="1.5" />
+              <path d="M160 84v28M440 84v28M720 84v28" stroke="var(--panel-border)" strokeWidth="1.6" />
 
               {/* Core Engine Modules */}
-              <rect x="20" y="112" width="260" height="84" rx="6" fill="#10251E" stroke="#23483A" />
-              <text x="150" y="138" textAnchor="middle" fill="#F0F3ED" fontSize="12" fontWeight="600">
+              <rect x="20" y="112" width="260" height="84" rx="6" fill="var(--bg)" stroke="var(--panel-border)" strokeWidth="1.5" />
+              <text x="150" y="138" textAnchor="middle" fill="var(--text)" fontSize="12" fontWeight="600">
                 SiegeEngine (Matter.js + Canvas)
               </text>
-              <text x="150" y="158" textAnchor="middle" fill="#A8C5B2" fontSize="11">
+              <text x="150" y="158" textAnchor="middle" fill="var(--text-muted)" fontSize="11">
                 120Hz Substepped Rigid Bodies
               </text>
-              <text x="150" y="176" textAnchor="middle" fill="#A8C5B2" fontSize="11">
+              <text x="150" y="176" textAnchor="middle" fill="var(--text-muted)" fontSize="11">
                 Trajectory Match · Damage · Debris
               </text>
 
-              <rect x="310" y="112" width="260" height="84" rx="6" fill="#10251E" stroke="#23483A" />
-              <text x="440" y="138" textAnchor="middle" fill="#F0F3ED" fontSize="12" fontWeight="600">
+              <rect x="310" y="112" width="260" height="84" rx="6" fill="var(--bg)" stroke="var(--panel-border)" strokeWidth="1.5" />
+              <text x="440" y="138" textAnchor="middle" fill="var(--text)" fontSize="12" fontWeight="600">
                 Castle3DViewer & SoundEngine
               </text>
-              <text x="440" y="158" textAnchor="middle" fill="#A8C5B2" fontSize="11">
+              <text x="440" y="158" textAnchor="middle" fill="var(--text-muted)" fontSize="11">
                 Three.js PBR Diorama (RoomEnv)
               </text>
-              <text x="440" y="176" textAnchor="middle" fill="#A8C5B2" fontSize="11">
-                Web Audio API Procedural Foley
+              <text x="440" y="176" textAnchor="middle" fill="var(--text-muted)" fontSize="11">
+                Web Audio API Procedural Synth
               </text>
 
-              <rect x="600" y="112" width="260" height="84" rx="6" fill="#10251E" stroke="#23483A" />
-              <text x="730" y="138" textAnchor="middle" fill="#F0F3ED" fontSize="12" fontWeight="600">
+              <rect x="600" y="112" width="260" height="84" rx="6" fill="var(--bg)" stroke="var(--panel-border)" strokeWidth="1.5" />
+              <text x="730" y="138" textAnchor="middle" fill="var(--text)" fontSize="12" fontWeight="600">
                 State, Crypto Auth & Rubric API
               </text>
-              <text x="730" y="158" textAnchor="middle" fill="#A8C5B2" fontSize="11">
+              <text x="730" y="158" textAnchor="middle" fill="var(--text-muted)" fontSize="11">
                 Zustand · Web Crypto PBKDF2
               </text>
-              <text x="730" y="176" textAnchor="middle" fill="#A8C5B2" fontSize="11">
+              <text x="730" y="176" textAnchor="middle" fill="var(--text-muted)" fontSize="11">
                 /api/siege-assessment (Decision 1)
               </text>
 
               {/* Arrows down */}
-              <path d="M150 196v28M440 196v28M730 196v28" stroke="#527563" strokeWidth="1.5" />
+              <path d="M150 196v28M440 196v28M730 196v28" stroke="var(--panel-border)" strokeWidth="1.6" />
 
               {/* Data & Storage Layer */}
-              <rect x="20" y="224" width="405" height="64" rx="6" fill="#071510" stroke="#23483A" />
-              <text x="222" y="250" textAnchor="middle" fill="#F0F3ED" fontSize="12" fontWeight="600">
+              <rect x="20" y="224" width="405" height="64" rx="6" fill="var(--bg)" stroke="var(--panel-border)" strokeWidth="1.5" />
+              <text x="222" y="250" textAnchor="middle" fill="var(--text)" fontSize="12" fontWeight="600">
                 Campaign Blueprints & Material Registry
               </text>
-              <text x="222" y="270" textAnchor="middle" fill="#A8C5B2" fontSize="11">
-                4 Dynasties · 12 Castle Blueprints · 7 Materials · 6 Projectiles
+              <text x="222" y="270" textAnchor="middle" fill="var(--text-muted)" fontSize="11">
+                4 Dynasties · 12 Castle Blueprints · 12 Wall Types · 6 Projectiles
               </text>
 
-              <rect x="455" y="224" width="405" height="64" rx="6" fill="#071510" stroke="#23483A" />
-              <text x="657" y="250" textAnchor="middle" fill="#F0F3ED" fontSize="12" fontWeight="600">
+              <rect x="455" y="224" width="405" height="64" rx="6" fill="var(--bg)" stroke="var(--panel-border)" strokeWidth="1.5" />
+              <text x="657" y="250" textAnchor="middle" fill="var(--text)" fontSize="12" fontWeight="600">
                 Client LocalStorage Persistence
               </text>
-              <text x="657" y="270" textAnchor="middle" fill="#A8C5B2" fontSize="11">
+              <text x="657" y="270" textAnchor="middle" fill="var(--text-muted)" fontSize="11">
                 Salted Account Hashes · Per-Player Progress · Export / Import JSON
               </text>
             </svg>
@@ -169,8 +172,8 @@ export function AboutProjectPage() {
         </section>
 
         {/* 6. Technology Stack */}
-        <section className="border-t border-[#23483A] pt-8">
-          <h2 className="font-cinzel text-lg text-[#F0F3ED]">06. Technology Stack</h2>
+        <section className="border-t border-[var(--panel-border)]/65 pt-8">
+          <h2 className="font-cinzel text-lg text-[var(--text)]">06. Technology Stack</h2>
           <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
             {[
               ['Frontend Core', 'React 19, TypeScript, Vite, React Router'],
@@ -180,24 +183,24 @@ export function AboutProjectPage() {
               ['Audio Synthesis', 'Web Audio API Procedural Engine & Howler.js'],
               ['Local Security & Rubric', 'Web Crypto API (Salted PBKDF2), LocalStorage, Gemini Decision 1'],
             ].map(([label, desc]) => (
-              <div key={label} className="rounded border border-[#23483A] bg-[#10251E]/80 p-4">
-                <p className="font-medium text-[#B9A47A]">{label}</p>
-                <p className="mt-1 text-[#D3DED6]">{desc}</p>
+              <div key={label} className="rounded border border-[var(--panel-border)] bg-[var(--panel)]/90 p-4 shadow-sm">
+                <p className="font-semibold text-[var(--accent-2-ink)]">{label}</p>
+                <p className="mt-1 text-[var(--text)]">{desc}</p>
               </div>
             ))}
           </div>
         </section>
 
         {/* 7-10. Physics & Gameplay Implementation + Flowchart */}
-        <section className="space-y-6 border-t border-[#23483A] pt-8">
-          <h2 className="font-cinzel text-lg text-[#F0F3ED]">
+        <section className="space-y-6 border-t border-[var(--panel-border)]/65 pt-8">
+          <h2 className="font-cinzel text-lg text-[var(--text)]">
             07–10. Core Physics, Collision, Structure & Scoring Implementation
           </h2>
 
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            <div className="rounded-lg border border-[#23483A] bg-[#10251E]/75 p-5">
-              <h3 className="text-sm font-semibold text-[#F0F3ED]">07. Projectile Motion</h3>
-              <p className="mt-2 text-xs leading-relaxed text-[#D3DED6]/85">
+            <div className="rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-5 shadow-sm">
+              <h3 className="text-sm font-semibold text-[var(--text)]">07. Projectile Motion</h3>
+              <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
                 Initial velocity components are computed from launch angle θ and scaled launch power
                 as vₓ = v₀ cos(θ) and vᵧ = −v₀ sin(θ), moderated by each projectile&apos;s inertial
                 power multiplier. Air resistance applies exponential damping (1 − frictionAir) per
@@ -206,11 +209,11 @@ export function AboutProjectPage() {
                 alignment.
               </p>
             </div>
-            <div className="rounded-lg border border-[#23483A] bg-[#10251E]/75 p-5">
-              <h3 className="text-sm font-semibold text-[#F0F3ED]">
+            <div className="rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-5 shadow-sm">
+              <h3 className="text-sm font-semibold text-[var(--text)]">
                 08. Collision Detection & Response
               </h3>
-              <p className="mt-2 text-xs leading-relaxed text-[#D3DED6]/85">
+              <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
                 Matter.js broad-phase spatial grids prune non-overlapping AABBs before narrow-phase
                 Separating Axis Theorem (SAT) manifold calculation. On collisionStart, relative
                 impact velocity v_rel and reduced mass m_eff = (m₁m₂)/(m₁+m₂) compute kinetic impact
@@ -218,23 +221,23 @@ export function AboutProjectPage() {
                 accumulating phantom contact damage.
               </p>
             </div>
-            <div className="rounded-lg border border-[#23483A] bg-[#10251E]/75 p-5">
-              <h3 className="text-sm font-semibold text-[#F0F3ED]">
+            <div className="rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-5 shadow-sm">
+              <h3 className="text-sm font-semibold text-[var(--text)]">
                 09. Destructible Castle Structures
               </h3>
-              <p className="mt-2 text-xs leading-relaxed text-[#D3DED6]/85">
+              <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
                 Each fortress is assembled from modular pillars, lintels, walls, gates, and pitched
-                roof polygons across seven materials (Timber, Limestone, Brick, Cut Stone,
-                Reinforced Basalt, Forged Iron, Royal Slate). Blocks transition visually through
-                Normal (&gt;72% HP), Damaged (38–72% HP), Critical (&lt;38% HP), and Destroyed
-                states, spawning rigid debris fragments and dust plumes upon structural failure.
+                roof polygons across twelve defensive wall tiers (Wooden Palisade through Imperial
+                Dynasty Wall). Blocks transition visually through Intact (76–100% HP), Light Cracks
+                (51–75%), Deep Cracks (26–50%), Critical (1–25%), and Destroyed (0%) states,
+                spawning rigid debris fragments and dust plumes upon structural failure.
               </p>
             </div>
-            <div className="rounded-lg border border-[#23483A] bg-[#10251E]/75 p-5">
-              <h3 className="text-sm font-semibold text-[#F0F3ED]">
+            <div className="rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-5 shadow-sm">
+              <h3 className="text-sm font-semibold text-[var(--text)]">
                 10. Scoring & Campaign Progression
               </h3>
-              <p className="mt-2 text-xs leading-relaxed text-[#D3DED6]/85">
+              <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
                 Score accrues from destroyed structural components weighted by material difficulty,
                 chain-reaction collapse multipliers, unused projectile bonuses, and chapter
                 completion rewards. Destruction percentage combines lost durability and foundation
@@ -245,8 +248,8 @@ export function AboutProjectPage() {
           </div>
 
           {/* Implementation Flowchart SVG */}
-          <div className="overflow-x-auto rounded-lg border border-[#23483A] bg-[#0B1914] p-5">
-            <p className="mb-3 text-xs font-medium tracking-[0.14em] text-[#B9A47A] uppercase">
+          <div className="overflow-x-auto rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] p-5 shadow-sm">
+            <p className="mb-3 text-xs font-semibold tracking-[0.14em] text-[var(--accent-2-ink)] uppercase">
               Fixed-Timestep Simulation & Collision Pipeline Flowchart
             </p>
             <svg
@@ -266,18 +269,18 @@ export function AboutProjectPage() {
                 const x = 10 + i * 146;
                 return (
                   <g key={title}>
-                    <rect x={x} y="18" width="130" height="72" rx="5" fill="#10251E" stroke="#527563" />
-                    <text x={x + 65} y="47" textAnchor="middle" fill="#F0F3ED" fontSize="11" fontWeight="600">
+                    <rect x={x} y="18" width="130" height="72" rx="5" fill="var(--bg)" stroke="var(--panel-border)" strokeWidth="1.5" />
+                    <text x={x + 65} y="47" textAnchor="middle" fill="var(--text)" fontSize="11" fontWeight="600">
                       {title}
                     </text>
-                    <text x={x + 65} y="68" textAnchor="middle" fill="#A8C5B2" fontSize="10">
+                    <text x={x + 65} y="68" textAnchor="middle" fill="var(--text-muted)" fontSize="10">
                       {sub}
                     </text>
                     {i < 5 && (
                       <path
                         d={`M ${x + 130} 54 L ${x + 146} 54`}
-                        stroke="#B9A47A"
-                        strokeWidth="1.5"
+                        stroke="var(--accent)"
+                        strokeWidth="1.6"
                         markerEnd="none"
                       />
                     )}
@@ -289,10 +292,10 @@ export function AboutProjectPage() {
         </section>
 
         {/* 11-14. Testing, Observations, Limitations, Future Scope */}
-        <section className="grid grid-cols-1 gap-8 border-t border-[#23483A] pt-8 md:grid-cols-2">
+        <section className="grid grid-cols-1 gap-8 border-t border-[var(--panel-border)]/65 pt-8 md:grid-cols-2">
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">11. Testing Methodology</h2>
-            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-[#D3DED6]/85">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">11. Testing Methodology</h2>
+            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-[var(--text-muted)]">
               <li>
                 Static equilibrium validation: confirm all 12 castle blueprints remain at 0%
                 pre-launch damage after initial settling.
@@ -312,8 +315,8 @@ export function AboutProjectPage() {
             </ul>
           </div>
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">12. Engineering Observations</h2>
-            <p className="mt-3 text-xs leading-relaxed text-[#D3DED6]/85">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">12. Engineering Observations</h2>
+            <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">
               Running two physics substeps per 60 Hz tick with elevated position and velocity solver
               iterations eliminates vertical stack jitter in 4-tier keeps while preventing high-speed
               iron projectiles from tunneling through thin timber beams. Separating React state from
@@ -322,8 +325,8 @@ export function AboutProjectPage() {
             </p>
           </div>
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">13. Limitations</h2>
-            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-[#D3DED6]/85">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">13. Limitations</h2>
+            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-[var(--text-muted)]">
               <li>
                 Core gameplay physics operates in a 2D planar cross-section (Matter.js) while the
                 Three.js viewport serves architectural reconnaissance rather than 3D fracture.
@@ -339,8 +342,8 @@ export function AboutProjectPage() {
             </ul>
           </div>
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">14. Future Scope</h2>
-            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-[#D3DED6]/85">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">14. Future Scope</h2>
+            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-[var(--text-muted)]">
               <li>
                 Real-time 3D Voronoi structural fracture using WebAssembly rigid-body physics.
               </li>
@@ -356,10 +359,10 @@ export function AboutProjectPage() {
         </section>
 
         {/* 15. References & 16. Project Team Information */}
-        <section className="grid grid-cols-1 gap-8 border-t border-[#23483A] pt-8 md:grid-cols-2">
+        <section className="grid grid-cols-1 gap-8 border-t border-[var(--panel-border)]/65 pt-8 md:grid-cols-2">
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">15. References</h2>
-            <ol className="mt-3 list-decimal space-y-2 pl-5 text-xs leading-relaxed text-[#A8C5B2]">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">15. References</h2>
+            <ol className="mt-3 list-decimal space-y-2 pl-5 text-xs leading-relaxed text-[var(--text-muted)]">
               <li>
                 Brummitt, L. — Matter.js 2D Rigid-Body Physics Engine Documentation (SAT collision
                 detection and Verlet/impulse constraint solver).
@@ -379,22 +382,22 @@ export function AboutProjectPage() {
             </ol>
           </div>
           <div>
-            <h2 className="font-cinzel text-lg text-[#F0F3ED]">16. Project Team Information</h2>
-            <div className="mt-3 space-y-2 rounded-lg border border-[#23483A] bg-[#10251E]/80 p-5 text-xs text-[#D3DED6]">
+            <h2 className="font-cinzel text-lg text-[var(--text)]">16. Project Team Information</h2>
+            <div className="mt-3 space-y-2 rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-5 text-xs text-[var(--text)] shadow-sm">
               <p>
-                <span className="text-[#A8C5B2]">Academic Title:</span> Physics-Based Castle
+                <span className="font-semibold text-[var(--text-muted)]">Academic Title:</span> Physics-Based Castle
                 Destroyer — Projectile Movement, Collision Detection and Destructible Structures
               </p>
               <p>
-                <span className="text-[#A8C5B2]">Department:</span> Computer Science & Engineering
+                <span className="font-semibold text-[var(--text-muted)]">Department:</span> Computer Science & Engineering
                 (Final-Year Project Submission)
               </p>
               <p>
-                <span className="text-[#A8C5B2]">Submitted By:</span> To be filled by project
+                <span className="font-semibold text-[var(--text-muted)]">Submitted By:</span> To be filled by project
                 author(s) prior to viva presentation
               </p>
               <p>
-                <span className="text-[#A8C5B2]">Project Guide / HOD:</span> To be filled per
+                <span className="font-semibold text-[var(--text-muted)]">Project Guide / HOD:</span> To be filled per
                 institution evaluation sheet
               </p>
             </div>
