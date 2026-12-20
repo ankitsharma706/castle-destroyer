@@ -168,8 +168,8 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
     scene.environment = envTarget.texture;
     pmremGenerator.dispose();
 
-    // Balanced 3-point outdoor studio lighting
-    const hemiLight = new THREE.HemisphereLight(0xcfe4da, 0x1e2c24, 0.85);
+    // Balanced 3-point warm parchment outdoor studio lighting
+    const hemiLight = new THREE.HemisphereLight(0xf8f0dc, 0x8c6d46, 0.92);
     scene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.65);
@@ -186,7 +186,7 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x88b4a4, 0.55);
+    const rimLight = new THREE.DirectionalLight(0xe8d9b5, 0.62);
     rimLight.position.set(-14, 10, -14);
     scene.add(rimLight);
 
@@ -223,22 +223,22 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
     }
 
     const accentBronzeMat = new THREE.MeshStandardMaterial({
-      color: 0xb9a47a,
+      color: 0xc8923a,
       roughness: 0.34,
       metalness: 0.78,
     });
     const terrainMat = new THREE.MeshStandardMaterial({
       color:
         chapter.dynastyId === 'shadow'
-          ? 0x202928
+          ? 0xb59c74
           : chapter.dynastyId === 'dragon'
-            ? 0x303b34
-            : 0x264133,
+            ? 0xc4ab82
+            : 0xcab289,
       roughness: 0.94,
       metalness: 0.02,
     });
     const cliffMat = new THREE.MeshStandardMaterial({
-      color: chapter.dynastyId === 'shadow' ? 0x1a2021 : 0x3a433d,
+      color: chapter.dynastyId === 'shadow' ? 0x5c4c3d : 0x7c6751,
       roughness: 0.92,
       metalness: 0.04,
     });
@@ -257,7 +257,7 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
       const waterGeo = new THREE.RingGeometry(8.5, 45, 40);
       waterGeo.rotateX(-Math.PI / 2);
       const waterMat = new THREE.MeshStandardMaterial({
-        color: chapter.dynastyId === 'shadow' ? 0x14262c : 0x1f4d4a,
+        color: chapter.dynastyId === 'shadow' ? 0x465d6e : 0x5d8294,
         roughness: 0.22,
         metalness: 0.32,
       });
@@ -377,9 +377,9 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
     const treeCount = 28;
     const trunkGeo = new THREE.CylinderGeometry(0.11, 0.16, 0.9, 6);
     const foliageGeo = new THREE.ConeGeometry(0.68, 2.2, 7);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.92 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3523, roughness: 0.92 });
     const foliageMat = new THREE.MeshStandardMaterial({
-      color: chapter.dynastyId === 'shadow' ? 0x192b24 : 0x204031,
+      color: chapter.dynastyId === 'shadow' ? 0x6b5440 : 0x8a6432,
       roughness: 0.88,
     });
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
@@ -549,15 +549,15 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
   }, [chapter]);
 
   return (
-    <div className={`relative overflow-hidden rounded-lg border border-[#23483A] bg-[#071510] ${className}`}>
+    <div className={`relative overflow-hidden rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] ${className}`}>
       {/* Isolated WebGL mount container (no React sibling re-mounts) */}
       <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
       {/* Minimal top-left architectural caption (solid/rgba surface, zero backdrop-blur over WebGL) */}
-      <div className="pointer-events-none absolute top-3 left-3 rounded bg-[#071510]/85 px-3 py-1.5 text-xs text-[#D3DED6]">
-        <span className="font-cinzel tracking-wide text-[#F0F3ED]">3D Structural Model</span>
-        <span className="mx-2 text-[#527563]">·</span>
-        <span className="tabular-nums text-[#A8C5B2]">{chapter.blocks.length} Rigid Bodies</span>
+      <div className="pointer-events-none absolute top-3 left-3 rounded border border-[var(--panel-border)]/70 bg-[var(--panel)]/92 px-3 py-1.5 text-xs text-[var(--text)]">
+        <span className="font-cinzel tracking-wide text-[var(--text)]">3D Structural Model</span>
+        <span className="mx-2 text-[var(--text-muted)]">·</span>
+        <span className="tabular-nums text-[var(--text-muted)]">{chapter.blocks.length} Rigid Bodies</span>
       </div>
 
       {/* Collapsible compact bottom control dock (zero backdrop-filter over WebGL) */}
@@ -565,16 +565,16 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
-          className="mb-1 flex items-center gap-1.5 rounded bg-[#071510]/90 px-2.5 py-1 text-[11px] font-medium text-[#A8C5B2] transition-colors hover:text-[#F0F3ED]"
+          className="mb-1 flex items-center gap-1.5 rounded border border-[var(--panel-border)] bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--bg)] transition-colors hover:bg-[var(--accent-hover)]"
         >
           {dockCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           <span>{dockCollapsed ? 'Show 3D Controls' : 'Hide Controls'}</span>
         </button>
 
         {!dockCollapsed && (
-          <div className="flex flex-wrap items-center gap-3 rounded-md border border-[#23483A] bg-[#10251E]/95 px-3.5 py-2 text-xs text-[#D3DED6]">
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--panel-border)] bg-[var(--panel)]/95 px-3.5 py-2 text-xs text-[var(--text)] shadow-md">
             <div className="flex items-center gap-2">
-              <label htmlFor="explode-layers" className="whitespace-nowrap text-[11px] text-[#A8C5B2]">
+              <label htmlFor="explode-layers" className="whitespace-nowrap text-[11px] text-[var(--text-muted)]">
                 Inspect Layers
               </label>
               <input
@@ -585,11 +585,11 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
                 step={0.02}
                 value={explodeFactor}
                 onChange={(e) => setExplodeFactor(Number(e.target.value))}
-                className="w-24 accent-[#B9A47A]"
+                className="w-24 accent-[var(--accent)]"
               />
             </div>
 
-            <div className="h-4 w-px bg-[#23483A]" />
+            <div className="h-4 w-px bg-[var(--panel-border)]/60" />
 
             <div className="flex items-center gap-1">
               {(['iso', 'front', 'aerial'] as CameraPreset[]).map((p) => (
@@ -597,10 +597,10 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
                   key={p}
                   type="button"
                   onClick={() => applyCameraPreset(p)}
-                  className={`rounded px-2 py-1 text-[11px] capitalize transition-colors ${
+                  className={`rounded border px-2 py-1 text-[11px] capitalize transition-colors ${
                     preset === p
-                      ? 'bg-[#23483A] text-[#F0F3ED]'
-                      : 'text-[#A8C5B2] hover:text-[#F0F3ED]'
+                      ? 'border-[var(--panel-border)] bg-[var(--accent)] text-[var(--bg)]'
+                      : 'border-transparent text-[var(--text-muted)] hover:border-[var(--panel-border)] hover:text-[var(--text)]'
                   }`}
                 >
                   {p}
@@ -615,7 +615,7 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
                 applyCameraPreset('iso');
               }}
               title="Reset 3D View"
-              className="rounded p-1 text-[#A8C5B2] transition-colors hover:bg-[#23483A] hover:text-[#F0F3ED]"
+              className="rounded border border-[var(--panel-border)] bg-[var(--accent)] p-1 text-[var(--bg)] transition-colors hover:bg-[var(--accent-hover)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>

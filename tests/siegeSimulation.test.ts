@@ -11,7 +11,11 @@ import { buildCastleAssembly } from '../src/game/structures/castleFactory.ts';
 import { getDamageStage, WallComponentState } from '../src/game/structures/wallFactory.ts';
 import { DestructionManager } from '../src/game/destruction/destructionManager.ts';
 import { ScoreManager } from '../src/game/scoring/scoreManager.ts';
-import { evaluateChapterObjectives } from '../src/game/progression/chapterObjectives.ts';
+import {
+  evaluateChapterObjectives,
+  isChapterSequentiallyUnlocked,
+  sanitizeSequentialUnlockedChapters,
+} from '../src/game/progression/chapterObjectives.ts';
 
 const GROUND_Y = 636;
 const LAUNCH_X = 212;
@@ -631,4 +635,16 @@ test('Exhausting all projectiles without meeting objectives triggers Mission Fai
   assert.equal(res.evaluation.allMandatoryMet, false);
   assert.equal(res.evaluation.stars, 0);
   assert.ok(res.evaluation.incompleteReasons.length >= 2);
+});
+
+test('Strict sequential progression blocks Chapter 9 or later until prior chapters are completed', () => {
+  // Tampered/stale unlock array with [1, 9] and incomplete prior chapters must block Ch. 09
+  assert.equal(isChapterSequentiallyUnlocked(9, [1, 9], []), false);
+  assert.equal(isChapterSequentiallyUnlocked(9, [1, 9], [1, 2, 3, 4, 5, 6, 7]), false);
+  assert.equal(isChapterSequentiallyUnlocked(9, [1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 5, 6, 7, 8]), true);
+
+  // Sequential sanitizer must stop at the first incomplete chapter gap
+  assert.deepEqual(sanitizeSequentialUnlockedChapters([]), [1]);
+  assert.deepEqual(sanitizeSequentialUnlockedChapters([1, 2, 9]), [1, 2, 3]);
+  assert.deepEqual(sanitizeSequentialUnlockedChapters([1, 2, 3, 4, 5, 6, 7, 8]), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });

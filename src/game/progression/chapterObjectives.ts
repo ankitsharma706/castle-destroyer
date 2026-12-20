@@ -199,3 +199,41 @@ export function evaluateChapterObjectives(
     stars,
   };
 }
+
+/**
+ * Computes sequentially unlocked chapter IDs: Chapter 1 is always unlocked, and
+ * Chapter N (N > 1) unlocks ONLY when every chapter 1..(N-1) is completed.
+ */
+export function sanitizeSequentialUnlockedChapters(
+  completedChapters: Iterable<number>,
+  totalChapters = 12,
+): number[] {
+  const completed = new Set(completedChapters);
+  const unlocked = [1];
+  for (let id = 2; id <= totalChapters; id++) {
+    if (completed.has(id - 1)) {
+      unlocked.push(id);
+    } else {
+      break;
+    }
+  }
+  return unlocked;
+}
+
+/**
+ * Returns true only if chapterId is genuinely unlocked sequentially from completedChapters.
+ */
+export function isChapterSequentiallyUnlocked(
+  chapterId: number,
+  unlockedChapters: readonly number[],
+  completedChapters: readonly number[],
+  totalChapters = 12,
+): boolean {
+  if (chapterId === 1) return true;
+  if (chapterId < 1 || chapterId > totalChapters) return false;
+  if (!unlockedChapters.includes(chapterId)) return false;
+  for (let req = 1; req < chapterId; req++) {
+    if (!completedChapters.includes(req)) return false;
+  }
+  return true;
+}
