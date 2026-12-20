@@ -4,6 +4,10 @@ import { CHAPTERS, DYNASTIES } from '../data/chapters';
 import { LAUNCHERS, LauncherId } from '../data/launchers';
 import { getUnlockedProjectilesAtChapter, ProjectileId } from '../data/projectiles';
 import {
+  isChapterSequentiallyUnlocked,
+  sanitizeSequentialUnlockedChapters as computeSequentialUnlocked,
+} from '../game/progression/chapterObjectives';
+import {
   LocalSession,
   clearSession,
   createGuestSession,
@@ -11,6 +15,7 @@ import {
 } from '../utils/cryptoAuth';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type MusicThemeId = 'miami_sunshine' | 'here_it_comes_again' | 'medieval_ambient';
 
 export const PROGRESS_SCHEMA_VERSION = 2;
 
@@ -19,6 +24,7 @@ export interface PlayerSettings {
   musicVolume: number; // 0..1
   sfxVolume: number; // 0..1
   muted: boolean;
+  musicTheme: MusicThemeId;
   graphicsQuality: GraphicsQuality;
   particleEffects: boolean;
   cameraShake: boolean;
@@ -68,9 +74,10 @@ export interface PlayerProgress {
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
   masterVolume: 0.72,
-  musicVolume: 0.45,
+  musicVolume: 0.48,
   sfxVolume: 0.8,
   muted: false,
+  musicTheme: 'miami_sunshine',
   graphicsQuality: 'high',
   particleEffects: true,
   cameraShake: true,
@@ -106,8 +113,17 @@ export function createInitialProgress(accountId: string, username: string): Play
 }
 
 /**
+ * Enforces strict sequential chapter unlocking:
+ * Chapter 1 is always unlocked; Chapter N (N > 1) is unlocked ONLY when
+ * every prior chapter 1..(N-1) is present in completedChapters.
+ */
+export function sanitizeSequentialUnlockedChapters(completedChapters: Iterable<number>): number[] {
+  return computeSequentialUnlocked(completedChapters, CHAPTERS.length);
+}
+
+/**
  * Versioned migration preserving existing player accounts and compatible v1 saved progress
- * while populating v2 destruction, wall/tower, and unlocked projectile fields.
+ * while enforcing strict sequential progression locks and populating v2 fields.
  */
 function migrateProgressData(
   parsed: Partial<PlayerProgress>,
@@ -115,11 +131,19 @@ function migrateProgressData(
   username: string,
 ): PlayerProgress {
   const base = createInitialProgress(accountId, username);
-  const unlockedChapters =
-    Array.isArray(parsed.unlockedChapters) && parsed.unlockedChapters.length > 0
-      ? Array.from(new Set([1, ...parsed.unlockedChapters])).sort((a, b) => a - b)
-      : [1];
+  const validChapterIds = new Set(CHAPTERS.map((c) => c.id));
+  const completedChapters = Array.isArray(parsed.completedChapters)
+    ? Array.from(
+        new Set(
+          parsed.completedChapters.filter(
+            (n): n is number => typeof n === 'number' && validChapterIds.has(n),
+          ),
+        ),
+      ).sort((a, b) => a - b)
+    : [];
+  const unlockedChapters = sanitizeSequentialUnlockedChapters(completedChapters);
   const highestUnlocked = unlockedChapters[unlockedChapters.length - 1] ?? 1;
+  const activeChapterObj = CHAPTERS.find((c) => c.id === highestUnlocked) ?? CHAPTERS[0];
 
   const attemptHistory = Array.isArray(parsed.attemptHistory) ? parsed.attemptHistory : [];
   const migratedBestDestruction: Record<number, number> = {
@@ -144,8 +168,10 @@ function migrateProgressData(
     schemaVersion: PROGRESS_SCHEMA_VERSION,
     accountId,
     username: parsed.username || username,
+    currentChapter: activeChapterObj.id,
+    currentDynasty: activeChapterObj.dynastyId,
     unlockedChapters,
-    completedChapters: Array.isArray(parsed.completedChapters) ? parsed.completedChapters : [],
+    completedChapters,
     seenDynastyIntros: Array.isArray(parsed.seenDynastyIntros) ? parsed.seenDynastyIntros : [],
     starsByChapter: parsed.starsByChapter ?? {},
     bestScoresByChapter: parsed.bestScoresByChapter ?? {},
@@ -208,10 +234,19 @@ export function getCampaignCompletionPercent(progress: PlayerProgress): number {
   return Math.round((progress.completedChapters.length / CHAPTERS.length) * 100);
 }
 
+export function isChapterUnlocked(progress: PlayerProgress, chapterId: number): boolean {
+  return isChapterSequentiallyUnlocked(
+    chapterId,
+    progress.unlockedChapters,
+    progress.completedChapters,
+    CHAPTERS.length,
+  );
+}
+
 export function isDynastyUnlocked(progress: PlayerProgress, dynastyId: DynastyKey): boolean {
   const dynasty = DYNASTIES.find((d) => d.id === dynastyId);
   if (!dynasty) return false;
-  return progress.unlockedChapters.includes(dynasty.chapterIds[0]);
+  return isChapterUnlocked(progress, dynasty.chapterIds[0]);
 }
 
 export function isCampaignComplete(progress: PlayerProgress): boolean {
@@ -317,16 +352,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const newBestScore = input.victory && attempt.score > prevBest;
 
     const completedSet = new Set(current.completedChapters);
-    const unlockedSet = new Set(current.unlockedChapters);
+    const prevUnlockedArr = sanitizeSequentialUnlockedChapters(completedSet);
+    const prevUnlockedSet = new Set(prevUnlockedArr);
 
     let newlyUnlockedChapter: number | null = null;
     let newlyUnlockedDynasty: DynastyKey | null = null;
 
     if (input.victory) {
       completedSet.add(input.chapterId);
+    }
+
+    const completedArr = Array.from(completedSet).sort((a, b) => a - b);
+    const unlockedArr = sanitizeSequentialUnlockedChapters(completedSet);
+
+    if (input.victory) {
       const nextChapterId = input.chapterId + 1;
-      if (nextChapterId <= CHAPTERS.length && !unlockedSet.has(nextChapterId)) {
-        unlockedSet.add(nextChapterId);
+      if (
+        nextChapterId <= CHAPTERS.length &&
+        unlockedArr.includes(nextChapterId) &&
+        !prevUnlockedSet.has(nextChapterId)
+      ) {
         newlyUnlockedChapter = nextChapterId;
         const nextChapter = CHAPTERS.find((c) => c.id === nextChapterId);
         if (nextChapter && nextChapter.dynastyId !== chapter.dynastyId) {
@@ -349,9 +394,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       ...current.bestDestructionByChapter,
       [input.chapterId]: Math.max(prevBestDestruction, attempt.destructionPercent),
     };
-
-    const completedArr = Array.from(completedSet).sort((a, b) => a - b);
-    const unlockedArr = Array.from(unlockedSet).sort((a, b) => a - b);
 
     const achSet = new Set(current.achievements);
     const beforeCount = achSet.size;
@@ -474,14 +516,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ),
       ).sort((a, b) => a - b);
 
-      const sanitizedUnlocked = Array.from(
-        new Set<number>([
-          1,
-          ...data.unlockedChapters.filter(
-            (n: unknown): n is number => typeof n === 'number' && validChapterIds.has(n),
-          ),
-        ]),
-      ).sort((a, b) => a - b);
+      const sanitizedUnlocked = sanitizeSequentialUnlockedChapters(sanitizedCompleted);
 
       const sanitizedStars: Record<number, number> = {};
       if (data.starsByChapter && typeof data.starsByChapter === 'object') {

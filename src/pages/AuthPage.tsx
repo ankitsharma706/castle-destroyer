@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, ShieldCheck, UserCheck } from 'lucide-react';
-import { ASSET_MANIFEST } from '../assets/manifest';
+import { ASSET_MANIFEST, getBackdropImageStyle } from '../assets/manifest';
 import { TopNav } from '../components/TopNav';
 import { useGameStore } from '../store/useGameStore';
 import {
@@ -74,7 +74,10 @@ export function AuthPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col bg-[#071510] text-[#F0F3ED]">
+    <div
+      style={{ backgroundImage: 'var(--bg-gradient)' }}
+      className="relative flex min-h-screen w-full flex-col bg-[var(--bg)] text-[var(--text)]"
+    >
       <TopNav transparent />
 
       {/* Full-height medieval palace courtyard background */}
@@ -83,28 +86,33 @@ export function AuthPage() {
           src={ASSET_MANIFEST.auth.courtyardBackdrop}
           alt={ASSET_MANIFEST.auth.courtyardAlt}
           referrerPolicy="no-referrer"
-          className="h-full w-full object-cover object-center"
+          style={{
+            ...getBackdropImageStyle(ASSET_MANIFEST.auth),
+            opacity: ASSET_MANIFEST.auth.uiOpacity,
+          }}
+          className="h-full w-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#071510]/94 via-[#071510]/76 to-[#071510]/50" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg)]/96 via-[var(--bg)]/84 to-[var(--bg)]/55" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)]/90 via-transparent to-[var(--bg)]/50" />
       </div>
 
       <main className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 items-center justify-center px-6 pt-24 pb-12 lg:justify-between lg:px-12">
         {/* Left Atmospheric Column */}
         <div className="hidden max-w-lg lg:block">
-          <p className="font-cinzel text-xs tracking-[0.3em] text-[#B9A47A]">
+          <p className="font-cinzel text-xs font-semibold tracking-[0.3em] text-[var(--accent-2-ink)]">
             COMMANDER REGISTRY
           </p>
-          <h1 className="font-manrope mt-4 text-4xl leading-tight font-light text-[#F0F3ED]">
+          <h1 className="font-manrope mt-4 text-4xl leading-tight font-light text-[var(--text)]">
             Preserve your siege chronicle across all four dynasties.
           </h1>
-          <p className="mt-4 text-sm leading-relaxed text-[#D3DED6]/80">
+          <p className="mt-4 text-sm leading-relaxed text-[var(--text-muted)]">
             Each commander profile maintains independent chapter unlocks, best scores, earned
             stars, attempt history, and audio preferences on this workstation.
           </p>
 
-          <div className="mt-8 border-t border-[#23483A] pt-5 text-xs leading-relaxed text-[#A8C5B2]">
-            <div className="flex items-center gap-2 font-medium text-[#D3DED6]">
-              <ShieldCheck className="h-4 w-4 text-[#B9A47A]" />
+          <div className="mt-8 border-t border-[var(--panel-border)]/70 pt-5 text-xs leading-relaxed text-[var(--text-muted)]">
+            <div className="flex items-center gap-2 font-semibold text-[var(--text)]">
+              <ShieldCheck className="h-4 w-4 text-[var(--accent-2-ink)]" />
               <span>Local Demonstration Authentication System</span>
             </div>
             <p className="mt-2">
@@ -115,20 +123,20 @@ export function AuthPage() {
           </div>
         </div>
 
-        {/* Minimal Forest-Green Authentication Panel */}
-        <div className="w-full max-w-md rounded-lg border border-[#23483A] bg-[#10251E]/94 p-7 sm:p-8">
+        {/* Warm Parchment Authentication Panel */}
+        <div className="w-full max-w-md rounded-lg border-2 border-[var(--panel-border)] bg-[var(--panel)]/95 p-7 shadow-xl sm:p-8">
           {session ? (
             <div className="space-y-5">
               <div className="flex items-center gap-3">
-                <UserCheck className="h-5 w-5 text-[#B9A47A]" />
+                <UserCheck className="h-5 w-5 text-[var(--accent-2-ink)]" />
                 <div>
-                  <h2 className="font-cinzel text-lg text-[#F0F3ED]">{session.username}</h2>
-                  <p className="text-xs text-[#A8C5B2]">
+                  <h2 className="font-cinzel text-lg text-[var(--text)]">{session.username}</h2>
+                  <p className="text-xs text-[var(--text-muted)]">
                     {session.isGuest ? 'Guest Session Active' : session.email}
                   </p>
                 </div>
               </div>
-              <p className="text-sm text-[#D3DED6]/85">
+              <p className="text-sm text-[var(--text-muted)]">
                 Your campaign progress is saved locally under this profile. Signing out will retain
                 all saved chapters and scores.
               </p>
@@ -136,21 +144,21 @@ export function AuthPage() {
                 <button
                   type="button"
                   onClick={() => navigate('/campaign')}
-                  className="w-full rounded bg-[#23483A] px-4 py-2.5 text-xs font-semibold tracking-[0.16em] text-[#F0F3ED] uppercase transition-colors hover:bg-[#2E5B4A]"
+                  className="w-full rounded border border-[var(--panel-border)] bg-[var(--accent)] px-4 py-2.5 text-xs font-semibold tracking-[0.16em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)]"
                 >
                   Open Campaign Map
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate('/profile')}
-                  className="w-full rounded border border-[#527563]/60 px-4 py-2.5 text-xs font-medium tracking-[0.14em] text-[#D3DED6] uppercase transition-colors hover:border-[#A8C5B2] hover:text-[#F0F3ED]"
+                  className="w-full rounded border border-[var(--panel-border)] bg-[var(--bg)] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
                 >
                   View Player Profile
                 </button>
                 <button
                   type="button"
                   onClick={logout}
-                  className="w-full rounded border border-[#23483A] px-4 py-2.5 text-xs text-[#A8C5B2] transition-colors hover:border-[#527563] hover:text-[#F0F3ED]"
+                  className="w-full rounded border border-[var(--panel-border)]/75 bg-[var(--bg)]/80 px-4 py-2.5 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
                 >
                   Sign Out (Keep Saved Progress)
                 </button>
@@ -159,17 +167,17 @@ export function AuthPage() {
           ) : (
             <>
               {/* Mode Switcher */}
-              <div className="mb-6 flex border-b border-[#23483A]">
+              <div className="mb-6 flex border-b border-[var(--panel-border)]/65">
                 <button
                   type="button"
                   onClick={() => {
                     setMode('signin');
                     setError(null);
                   }}
-                  className={`flex-1 pb-3 text-xs font-medium tracking-[0.16em] uppercase transition-colors ${
+                  className={`flex-1 pb-3 text-xs font-semibold tracking-[0.16em] uppercase transition-colors ${
                     mode === 'signin'
-                      ? 'border-b-2 border-[#B9A47A] text-[#F0F3ED]'
-                      : 'text-[#A8C5B2] hover:text-[#F0F3ED]'
+                      ? 'border-b-2 border-[var(--accent)] text-[var(--accent)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   Sign In
@@ -180,17 +188,17 @@ export function AuthPage() {
                     setMode('register');
                     setError(null);
                   }}
-                  className={`flex-1 pb-3 text-xs font-medium tracking-[0.16em] uppercase transition-colors ${
+                  className={`flex-1 pb-3 text-xs font-semibold tracking-[0.16em] uppercase transition-colors ${
                     mode === 'register'
-                      ? 'border-b-2 border-[#B9A47A] text-[#F0F3ED]'
-                      : 'text-[#A8C5B2] hover:text-[#F0F3ED]'
+                      ? 'border-b-2 border-[var(--accent)] text-[var(--accent)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   Create Account
                 </button>
               </div>
 
-              <div className="mb-5 rounded border border-[#23483A] bg-[#071510]/65 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#A8C5B2] lg:hidden">
+              <div className="mb-5 rounded border border-[var(--panel-border)]/75 bg-[var(--bg)]/75 px-3.5 py-2.5 text-[11px] leading-relaxed text-[var(--text-muted)] lg:hidden">
                 Local Demonstration Authentication — Web Crypto PBKDF2 password hashing stored in
                 LocalStorage.
               </div>
@@ -198,7 +206,7 @@ export function AuthPage() {
               {error && (
                 <div
                   role="alert"
-                  className="mb-5 rounded border border-[#B9A47A]/60 bg-[#071510]/85 px-3.5 py-2.5 text-xs text-[#F0F3ED]"
+                  className="mb-5 rounded border border-[var(--danger)] bg-[var(--bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--danger)]"
                 >
                   {error}
                 </div>
@@ -207,7 +215,7 @@ export function AuthPage() {
               {mode === 'signin' ? (
                 <form onSubmit={handleSignIn} className="space-y-4">
                   <div>
-                    <label htmlFor="signin-id" className="block text-xs text-[#A8C5B2]">
+                    <label htmlFor="signin-id" className="block text-xs font-medium text-[var(--text-muted)]">
                       Username or Email
                     </label>
                     <input
@@ -217,12 +225,12 @@ export function AuthPage() {
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       placeholder="commander@kingdom.local"
-                      className="mt-1.5 w-full rounded border border-[#23483A] bg-[#071510]/80 px-3.5 py-2.5 text-sm text-[#F0F3ED] placeholder:text-[#527563] focus:border-[#A8C5B2] focus:outline-none"
+                      className="mt-1.5 w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/90 px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="signin-pw" className="block text-xs text-[#A8C5B2]">
+                    <label htmlFor="signin-pw" className="block text-xs font-medium text-[var(--text-muted)]">
                       Password
                     </label>
                     <div className="relative mt-1.5">
@@ -233,25 +241,25 @@ export function AuthPage() {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Enter password"
-                        className="w-full rounded border border-[#23483A] bg-[#071510]/80 px-3.5 py-2.5 pr-10 text-sm text-[#F0F3ED] placeholder:text-[#527563] focus:border-[#A8C5B2] focus:outline-none"
+                        className="w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/90 px-3.5 py-2.5 pr-10 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute top-1/2 right-3 -translate-y-1/2 text-[#A8C5B2] hover:text-[#F0F3ED]"
+                        className="absolute top-1/2 right-3 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text)]"
                       >
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
                   </div>
 
-                  <label className="flex items-center gap-2.5 text-xs text-[#D3DED6]">
+                  <label className="flex items-center gap-2.5 text-xs text-[var(--text)]">
                     <input
                       type="checkbox"
                       checked={rememberMe}
                       onChange={(e) => setRememberMe(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-[#527563]"
+                      className="h-3.5 w-3.5 accent-[var(--accent)]"
                     />
                     <span>Remember me on this browser</span>
                   </label>
@@ -259,7 +267,7 @@ export function AuthPage() {
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full rounded bg-[#23483A] px-4 py-3 text-xs font-semibold tracking-[0.18em] text-[#F0F3ED] uppercase transition-colors hover:bg-[#2E5B4A] disabled:opacity-50"
+                    className="w-full rounded border border-[var(--panel-border)] bg-[var(--accent)] px-4 py-3 text-xs font-semibold tracking-[0.18em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
                   >
                     {busy ? 'Verifying PBKDF2 Hash...' : 'Sign In'}
                   </button>
@@ -267,7 +275,7 @@ export function AuthPage() {
               ) : (
                 <form onSubmit={handleRegister} className="space-y-4">
                   <div>
-                    <label htmlFor="reg-user" className="block text-xs text-[#A8C5B2]">
+                    <label htmlFor="reg-user" className="block text-xs font-medium text-[var(--text-muted)]">
                       Username
                     </label>
                     <input
@@ -277,12 +285,12 @@ export function AuthPage() {
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder="Commander Aldric"
-                      className="mt-1.5 w-full rounded border border-[#23483A] bg-[#071510]/80 px-3.5 py-2.5 text-sm text-[#F0F3ED] placeholder:text-[#527563] focus:border-[#A8C5B2] focus:outline-none"
+                      className="mt-1.5 w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/90 px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="reg-email" className="block text-xs text-[#A8C5B2]">
+                    <label htmlFor="reg-email" className="block text-xs font-medium text-[var(--text-muted)]">
                       Email
                     </label>
                     <input
@@ -292,12 +300,12 @@ export function AuthPage() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="commander@university.edu"
-                      className="mt-1.5 w-full rounded border border-[#23483A] bg-[#071510]/80 px-3.5 py-2.5 text-sm text-[#F0F3ED] placeholder:text-[#527563] focus:border-[#A8C5B2] focus:outline-none"
+                      className="mt-1.5 w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/90 px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="reg-pw" className="block text-xs text-[#A8C5B2]">
+                    <label htmlFor="reg-pw" className="block text-xs font-medium text-[var(--text-muted)]">
                       Password (minimum 6 characters)
                     </label>
                     <div className="relative mt-1.5">
@@ -308,13 +316,13 @@ export function AuthPage() {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Create strong password"
-                        className="w-full rounded border border-[#23483A] bg-[#071510]/80 px-3.5 py-2.5 pr-10 text-sm text-[#F0F3ED] placeholder:text-[#527563] focus:border-[#A8C5B2] focus:outline-none"
+                        className="w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/90 px-3.5 py-2.5 pr-10 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute top-1/2 right-3 -translate-y-1/2 text-[#A8C5B2] hover:text-[#F0F3ED]"
+                        className="absolute top-1/2 right-3 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text)]"
                       >
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
@@ -322,7 +330,7 @@ export function AuthPage() {
                   </div>
 
                   <div>
-                    <label htmlFor="reg-cpw" className="block text-xs text-[#A8C5B2]">
+                    <label htmlFor="reg-cpw" className="block text-xs font-medium text-[var(--text-muted)]">
                       Confirm Password
                     </label>
                     <input
@@ -332,16 +340,16 @@ export function AuthPage() {
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter password"
-                      className="mt-1.5 w-full rounded border border-[#23483A] bg-[#071510]/80 px-3.5 py-2.5 text-sm text-[#F0F3ED] placeholder:text-[#527563] focus:border-[#A8C5B2] focus:outline-none"
+                      className="mt-1.5 w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/90 px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:outline-none"
                     />
                   </div>
 
-                  <label className="flex items-center gap-2.5 text-xs text-[#D3DED6]">
+                  <label className="flex items-center gap-2.5 text-xs text-[var(--text)]">
                     <input
                       type="checkbox"
                       checked={rememberMe}
                       onChange={(e) => setRememberMe(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-[#527563]"
+                      className="h-3.5 w-3.5 accent-[var(--accent)]"
                     />
                     <span>Remember session across visits</span>
                   </label>
@@ -349,22 +357,22 @@ export function AuthPage() {
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full rounded bg-[#23483A] px-4 py-3 text-xs font-semibold tracking-[0.18em] text-[#F0F3ED] uppercase transition-colors hover:bg-[#2E5B4A] disabled:opacity-50"
+                    className="w-full rounded border border-[var(--panel-border)] bg-[var(--accent)] px-4 py-3 text-xs font-semibold tracking-[0.18em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
                   >
                     {busy ? 'Deriving Salted Key...' : 'Create Local Account'}
                   </button>
                 </form>
               )}
 
-              <div className="mt-6 border-t border-[#23483A] pt-5">
+              <div className="mt-6 border-t border-[var(--panel-border)]/65 pt-5">
                 <button
                   type="button"
                   onClick={handleGuest}
-                  className="w-full rounded border border-[#527563]/65 bg-transparent px-4 py-2.5 text-xs font-medium tracking-[0.14em] text-[#D3DED6] uppercase transition-colors hover:border-[#A8C5B2] hover:text-[#F0F3ED]"
+                  className="w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
                 >
                   Continue in Guest Mode
                 </button>
-                <p className="mt-2.5 text-center text-[11px] text-[#A8C5B2]">
+                <p className="mt-2.5 text-center text-[11px] text-[var(--text-muted)]">
                   Guest progress is saved independently in LocalStorage.
                 </p>
               </div>

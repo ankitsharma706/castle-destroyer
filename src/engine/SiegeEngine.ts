@@ -124,6 +124,44 @@ export interface SiegeCompletionPayload {
   projectilesFiredByType: Record<string, number>;
 }
 
+function readCssVar(name: string, fallback: string): string {
+  if (typeof window === 'undefined' || !document?.documentElement) return fallback;
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || fallback;
+}
+
+interface CanvasThemeColors {
+  bg: string;
+  bgTop: string;
+  bgBottom: string;
+  panel: string;
+  panelBorder: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  accentHover: string;
+  accent2: string;
+  accent2Ink: string;
+  danger: string;
+}
+
+function getCanvasTheme(): CanvasThemeColors {
+  return {
+    bg: readCssVar('--bg', '#F3E9D2'),
+    bgTop: readCssVar('--bg-top', '#F8F0DC'),
+    bgBottom: readCssVar('--bg-bottom', '#E3D0A5'),
+    panel: readCssVar('--panel', '#E8D9B5'),
+    panelBorder: readCssVar('--panel-border', '#C8923A'),
+    text: readCssVar('--text', '#2B1D14'),
+    textMuted: readCssVar('--text-muted', '#6B5440'),
+    accent: readCssVar('--accent', '#B3282D'),
+    accentHover: readCssVar('--accent-hover', '#8E1F23'),
+    accent2: readCssVar('--accent-2', '#C8923A'),
+    accent2Ink: readCssVar('--accent-2-ink', '#7D5214'),
+    danger: readCssVar('--danger', '#D9532B'),
+  };
+}
+
 export class SiegeEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -149,6 +187,14 @@ export class SiegeEngine {
   private bgImage: HTMLImageElement | null = null;
   private bgReady = false;
   private bgCropY = 0.5;
+  private bgBrightness = 0.96;
+  private bgContrast = 1.04;
+  private bgSaturate = 0.88;
+  private bgOpacity = 0.46;
+  private bgVeilTop = 'rgba(248, 240, 220, 0.48)';
+  private bgVeilMid = 'rgba(243, 233, 210, 0.34)';
+  private bgVeilBottom = 'rgba(227, 208, 165, 0.68)';
+  private theme: CanvasThemeColors = getCanvasTheme();
   private backdropOverride?: string;
   private launcherId: LauncherId = 'siege_carriage';
 
@@ -192,6 +238,7 @@ export class SiegeEngine {
   private viewScale = 1;
   private viewOffsetX = 0;
   private viewOffsetY = 0;
+  private resizeObserver: ResizeObserver | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -250,6 +297,13 @@ export class SiegeEngine {
   private loadBackground(): void {
     const spec = getChapterBackdrop(this.chapter.id, this.chapter.dynastyId, this.backdropOverride);
     this.bgCropY = spec.cropY ?? 0.5;
+    this.bgBrightness = Math.max(0.92, (spec.brightness ?? 0.85) + 0.1);
+    this.bgContrast = spec.contrast ?? 1.04;
+    this.bgSaturate = Math.min(0.92, spec.saturate ?? 0.88);
+    this.bgOpacity = Math.min(0.52, (spec.canvasOpacity ?? 0.64) * 0.75);
+    this.bgVeilTop = spec.veilTop ?? 'rgba(248, 240, 220, 0.48)';
+    this.bgVeilMid = spec.veilMid ?? 'rgba(243, 233, 210, 0.34)';
+    this.bgVeilBottom = spec.veilBottom ?? 'rgba(227, 208, 165, 0.68)';
     const img = new Image();
     img.referrerPolicy = 'no-referrer';
     img.src = spec.backdrop;
@@ -546,7 +600,8 @@ export class SiegeEngine {
     comp.hp = 0;
 
     const now = performance.now();
-    const isChain = isChainCandidate && now - this.lastShotTimeMs < 3800;
+    // Allow sufficient time for Fire Orb sustained burns & cascading collapses to count cleanly
+    const isChain = isChainCandidate && now - this.lastShotTimeMs < 6500;
     const award = this.scoreManager.awardComponentDestruction(comp, isChain);
 
     const mat = MATERIALS[comp.material];
@@ -570,14 +625,14 @@ export class SiegeEngine {
 
     const fragmentShape: Particle['shape'] = comp.material === 'wood' ? 'splinter' : 'chunk';
     this.spawnBurst(body.position.x, body.position.y, mat.colors.debris, isMajor ? 16 : 10, fragmentShape);
-    this.spawnBurst(body.position.x, body.position.y, 'rgba(211, 222, 214, 0.45)', isMajor ? 9 : 5, 'dust');
+    this.spawnBurst(body.position.x, body.position.y, 'rgba(107, 84, 64, 0.46)', isMajor ? 9 : 5, 'dust');
 
     if (award) {
       this.floatingScores.push({
         x: body.position.x,
         y: body.position.y - 14,
         text: award.label,
-        color: award.isChainReaction ? '#B9A47A' : award.isMajorCallout ? '#F0F3ED' : '#D3DED6',
+        color: award.isChainReaction ? this.theme.danger : award.isMajorCallout ? this.theme.accent : this.theme.text,
         life: award.isMajorCallout ? 1.45 : 1.15,
         maxLife: award.isMajorCallout ? 1.45 : 1.15,
         major: award.isMajorCallout,
@@ -730,10 +785,10 @@ export class SiegeEngine {
 
     soundEngine.playLaunch(this.powerPercent / 100);
     if (this.launcherId === 'siege_carriage') {
-      this.spawnBurst(LAUNCH_ORIGIN_X + 12, LAUNCH_ORIGIN_Y - 4, '#E07A3F', 10, 'spark');
-      this.spawnBurst(LAUNCH_ORIGIN_X + 10, LAUNCH_ORIGIN_Y - 4, 'rgba(211, 222, 214, 0.55)', 10, 'dust');
+      this.spawnBurst(LAUNCH_ORIGIN_X + 12, LAUNCH_ORIGIN_Y - 4, this.theme.danger, 10, 'spark');
+      this.spawnBurst(LAUNCH_ORIGIN_X + 10, LAUNCH_ORIGIN_Y - 4, 'rgba(107, 84, 64, 0.52)', 10, 'dust');
     } else {
-      this.spawnBurst(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y, 'rgba(211, 222, 214, 0.5)', 8, 'dust');
+      this.spawnBurst(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y, 'rgba(107, 84, 64, 0.48)', 8, 'dust');
     }
 
     if (this.ammo[projId] <= 0) {
@@ -924,6 +979,10 @@ export class SiegeEngine {
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('pointerup', this.handlePointerUp);
     this.canvas.addEventListener('pointercancel', this.handlePointerUp);
+    if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(this.canvas.parentElement);
+    }
   }
 
   public resize(): void {
@@ -1173,8 +1232,16 @@ export class SiegeEngine {
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
 
-    ctx.fillStyle = '#071510';
+    // Full-bleed warm parchment sky & packed-earth ground outside the 1280x720 bounds
+    const horizonY = this.viewOffsetY + GROUND_Y * this.viewScale;
+    const skyFill = ctx.createLinearGradient(0, 0, 0, Math.max(1, horizonY));
+    skyFill.addColorStop(0, this.theme.bgTop);
+    skyFill.addColorStop(0.6, this.theme.bg);
+    skyFill.addColorStop(1, this.theme.bgBottom);
+    ctx.fillStyle = skyFill;
     ctx.fillRect(0, 0, rect.width, rect.height);
+    ctx.fillStyle = '#7C5D39';
+    ctx.fillRect(0, Math.max(0, horizonY), rect.width, Math.max(0, rect.height - horizonY));
 
     ctx.save();
     ctx.translate(this.viewOffsetX, this.viewOffsetY);
@@ -1209,22 +1276,26 @@ export class SiegeEngine {
   private drawEnvironment(ctx: CanvasRenderingContext2D): void {
     const palette =
       this.chapter.dynastyId === 'princess'
-        ? { skyTop: '#243C38', skyBottom: '#6D8C81' }
+        ? { skyTop: this.theme.bgTop, skyBottom: this.theme.bgBottom }
         : this.chapter.dynastyId === 'dragon'
-          ? { skyTop: '#1D2824', skyBottom: '#576258' }
+          ? { skyTop: '#F4EAD2', skyBottom: '#DCC597' }
           : this.chapter.dynastyId === 'river'
-            ? { skyTop: '#1E3430', skyBottom: '#6B8880' }
-            : { skyTop: '#0D1415', skyBottom: '#2B383B' };
+            ? { skyTop: '#F6EEDF', skyBottom: '#DECBA1' }
+            : { skyTop: '#EBE0C8', skyBottom: '#D2BC92' };
 
     const skyGrad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
     skyGrad.addColorStop(0, palette.skyTop);
+    skyGrad.addColorStop(0.55, this.theme.bg);
     skyGrad.addColorStop(1, palette.skyBottom);
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
 
     if (this.bgReady && this.bgImage) {
       ctx.save();
-      ctx.globalAlpha = 0.62;
+      ctx.globalAlpha = this.bgOpacity;
+      if ('filter' in ctx) {
+        ctx.filter = `brightness(${this.bgBrightness}) contrast(${this.bgContrast}) saturate(${this.bgSaturate})`;
+      }
       const imgAspect = this.bgImage.width / this.bgImage.height;
       const targetAspect = WORLD_WIDTH / GROUND_Y;
       let drawW = WORLD_WIDTH;
@@ -1242,15 +1313,29 @@ export class SiegeEngine {
       ctx.restore();
 
       const veil = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
-      veil.addColorStop(0, 'rgba(7, 21, 16, 0.44)');
-      veil.addColorStop(0.58, 'rgba(16, 37, 30, 0.36)');
-      veil.addColorStop(1, 'rgba(7, 21, 16, 0.74)');
+      veil.addColorStop(0, this.bgVeilTop);
+      veil.addColorStop(0.56, this.bgVeilMid);
+      veil.addColorStop(1, this.bgVeilBottom);
       ctx.fillStyle = veil;
+      ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
+
+      // Gentle warm parchment edge vignette keeps launcher & castle masonry crisp
+      const sideVig = ctx.createRadialGradient(
+        WORLD_WIDTH * 0.52,
+        GROUND_Y * 0.48,
+        WORLD_WIDTH * 0.18,
+        WORLD_WIDTH * 0.52,
+        GROUND_Y * 0.48,
+        WORLD_WIDTH * 0.65,
+      );
+      sideVig.addColorStop(0, 'rgba(243, 233, 210, 0)');
+      sideVig.addColorStop(1, 'rgba(227, 208, 165, 0.32)');
+      ctx.fillStyle = sideVig;
       ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
     }
 
     if (this.lightningAlpha > 0.01) {
-      ctx.fillStyle = `rgba(211, 222, 214, ${this.lightningAlpha})`;
+      ctx.fillStyle = `rgba(255, 248, 232, ${this.lightningAlpha})`;
       ctx.fillRect(0, 0, WORLD_WIDTH, GROUND_Y);
     }
 
@@ -1258,14 +1343,14 @@ export class SiegeEngine {
     ctx.save();
     for (const m of this.ambientMotes) {
       if (isStorm) {
-        ctx.strokeStyle = `rgba(180, 204, 198, ${m.alpha * 0.65})`;
+        ctx.strokeStyle = `rgba(107, 84, 64, ${m.alpha * 0.55})`;
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.moveTo(m.x, m.y);
         ctx.lineTo(m.x + m.vx * 1.1, m.y + m.vy * 1.1);
         ctx.stroke();
       } else {
-        ctx.fillStyle = `rgba(211, 222, 214, ${m.alpha * 0.45})`;
+        ctx.fillStyle = `rgba(200, 146, 58, ${m.alpha * 0.52})`;
         ctx.beginPath();
         ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
         ctx.fill();
@@ -1277,12 +1362,12 @@ export class SiegeEngine {
   private drawGroundTerrain(ctx: CanvasRenderingContext2D): void {
     const groundTop =
       this.chapter.dynastyId === 'shadow'
-        ? '#1A2322'
+        ? '#9C7E54'
         : this.chapter.dynastyId === 'dragon'
-          ? '#2D3731'
-          : '#243F32';
+          ? '#AE8D5E'
+          : '#BA9868';
 
-    ctx.fillStyle = 'rgba(16, 37, 30, 0.65)';
+    ctx.fillStyle = 'rgba(200, 146, 58, 0.28)';
     ctx.beginPath();
     ctx.moveTo(0, GROUND_Y);
     ctx.quadraticCurveTo(320, GROUND_Y - 26, 620, GROUND_Y - 6);
@@ -1293,30 +1378,25 @@ export class SiegeEngine {
 
     const grad = ctx.createLinearGradient(0, GROUND_Y, 0, WORLD_HEIGHT);
     grad.addColorStop(0, groundTop);
-    grad.addColorStop(0.28, '#13261E');
-    grad.addColorStop(1, '#08120E');
+    grad.addColorStop(0.32, '#8F6D42');
+    grad.addColorStop(1, '#7C5D39');
     ctx.fillStyle = grad;
     ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, WORLD_HEIGHT - GROUND_Y);
 
-    ctx.fillStyle =
-      this.chapter.dynastyId === 'shadow'
-        ? '#394644'
-        : this.chapter.dynastyId === 'dragon'
-          ? '#4D5C51'
-          : '#3F6550';
-    ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, 6);
+    ctx.fillStyle = this.theme.panelBorder;
+    ctx.fillRect(0, GROUND_Y, WORLD_WIDTH, 5);
 
     // Castle stone plinth foundation beneath the fortress
-    ctx.fillStyle = '#2B3530';
+    ctx.fillStyle = '#6A543E';
     ctx.fillRect(CASTLE_ANCHOR_X - 220, GROUND_Y, 440, 14);
-    ctx.strokeStyle = 'rgba(168, 197, 178, 0.22)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = this.theme.panelBorder;
+    ctx.lineWidth = 1.2;
     ctx.strokeRect(CASTLE_ANCHOR_X - 220, GROUND_Y, 440, 14);
 
     // Left trebuchet timber & stone platform
-    ctx.fillStyle = '#3B342B';
+    ctx.fillStyle = '#5D442C';
     ctx.fillRect(118, GROUND_Y - 24, 154, 24);
-    ctx.strokeStyle = '#6B5C49';
+    ctx.strokeStyle = this.theme.panelBorder;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(118, GROUND_Y - 24, 154, 24);
   }
@@ -1509,8 +1589,8 @@ export class SiegeEngine {
       const len = 36 + (this.powerPercent / 100) * 44;
       const tipX = LAUNCH_ORIGIN_X + Math.cos(rad) * len;
       const tipY = LAUNCH_ORIGIN_Y - Math.sin(rad) * len;
-      ctx.strokeStyle = 'rgba(240, 243, 237, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(43, 29, 20, 0.72)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y);
       ctx.lineTo(tipX, tipY);
@@ -1586,8 +1666,8 @@ export class SiegeEngine {
       const len = 36 + (this.powerPercent / 100) * 44;
       const tipX = LAUNCH_ORIGIN_X + Math.cos(aimRad) * len;
       const tipY = LAUNCH_ORIGIN_Y - Math.sin(aimRad) * len;
-      ctx.strokeStyle = 'rgba(240, 243, 237, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(43, 29, 20, 0.72)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y);
       ctx.lineTo(tipX, tipY);
@@ -1645,11 +1725,11 @@ export class SiegeEngine {
     ctx.fill();
     ctx.restore();
 
-    ctx.fillStyle = '#B9A47A';
+    ctx.fillStyle = this.theme.accent2;
     ctx.beginPath();
     ctx.arc(pivotX, pivotY, 6, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#1E2427';
+    ctx.strokeStyle = this.theme.text;
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -1661,8 +1741,8 @@ export class SiegeEngine {
       const len = 36 + (this.powerPercent / 100) * 44;
       const tipX = LAUNCH_ORIGIN_X + Math.cos(rad) * len;
       const tipY = LAUNCH_ORIGIN_Y - Math.sin(rad) * len;
-      ctx.strokeStyle = 'rgba(240, 243, 237, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(43, 29, 20, 0.72)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(LAUNCH_ORIGIN_X, LAUNCH_ORIGIN_Y);
       ctx.lineTo(tipX, tipY);
@@ -1677,12 +1757,16 @@ export class SiegeEngine {
     const spec = PROJECTILES[this.selectedProjectile];
     ctx.save();
     pts.forEach((pt, idx) => {
-      const fade = Math.max(0.08, 1 - idx / pts.length);
+      const fade = Math.max(0.14, 1 - idx / pts.length);
+      const r = Math.max(2.0, 3.8 - idx * 0.06);
+      ctx.globalAlpha = fade * 0.88;
       ctx.fillStyle = spec.accentHex;
-      ctx.globalAlpha = fade * 0.72;
+      ctx.strokeStyle = this.theme.bgTop;
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, Math.max(1.8, 3.6 - idx * 0.06), 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     });
     ctx.restore();
   }
@@ -1705,7 +1789,7 @@ export class SiegeEngine {
       else if (stage === 'deep') fill = mat.colors.damaged;
 
       if (comp.hitFlashUntil > now) {
-        fill = '#E8EFE9';
+        fill = this.theme.bgTop;
       }
 
       if (comp.shape === 'roof') {
@@ -1720,7 +1804,7 @@ export class SiegeEngine {
         ctx.lineWidth = 1.6;
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(240, 243, 237, 0.16)';
+        ctx.strokeStyle = 'rgba(248, 240, 220, 0.22)';
         ctx.lineWidth = 1;
         for (let r = -1; r <= 1; r++) {
           const ry = r * (comp.h * 0.22);
@@ -1760,12 +1844,12 @@ export class SiegeEngine {
 
         // Hovered target highlight border
         if (this.hoveredBodyId === body.id) {
-          ctx.strokeStyle = '#B9A47A';
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = this.theme.accent;
+          ctx.lineWidth = 2.4;
           ctx.strokeRect(-hw, -hh, comp.w, comp.h);
         } else {
-          ctx.strokeStyle = stage === 'critical' ? '#C28D52' : mat.colors.mortar;
-          ctx.lineWidth = 1.3;
+          ctx.strokeStyle = stage === 'critical' ? this.theme.danger : mat.colors.mortar;
+          ctx.lineWidth = 1.5;
           ctx.strokeRect(-hw, -hh, comp.w, comp.h);
         }
       }
@@ -1876,7 +1960,7 @@ export class SiegeEngine {
       }
 
       if (kind === 'moss_stone') {
-        ctx.fillStyle = 'rgba(65, 102, 74, 0.42)';
+        ctx.fillStyle = 'rgba(139, 108, 66, 0.36)';
         ctx.fillRect(-hw + 2, -hh + 2, Math.min(14, comp.w * 0.35), 4);
         ctx.fillRect(hw - Math.min(16, comp.w * 0.35), hh - 6, Math.min(14, comp.w * 0.35), 4);
       }
@@ -1910,7 +1994,7 @@ export class SiegeEngine {
       }
     } else if (comp.role === 'tower' || comp.role === 'main_tower') {
       // Arrow-slit / arched embrasure window
-      ctx.fillStyle = '#0D1714';
+      ctx.fillStyle = this.theme.text;
       ctx.fillRect(-3.5, -10, 7, 18);
       ctx.beginPath();
       ctx.arc(0, -10, 3.5, Math.PI, 0);
@@ -1920,7 +2004,7 @@ export class SiegeEngine {
       ctx.fillStyle = mortarColor;
       ctx.fillRect(-hw, -hh, comp.w, 4);
     } else if (comp.role === 'battlement') {
-      ctx.fillStyle = '#182420';
+      ctx.fillStyle = '#4B3624';
       ctx.fillRect(-hw * 0.35, -hh, comp.w * 0.22, 5);
       ctx.fillRect(hw * 0.13, -hh, comp.w * 0.22, 5);
     }
@@ -1935,7 +2019,7 @@ export class SiegeEngine {
     if (stage === 'intact') return;
 
     ctx.save();
-    ctx.strokeStyle = '#0A100D';
+    ctx.strokeStyle = this.theme.text;
     ctx.lineCap = 'round';
 
     // Stage: light (51-75%) — hairline cracks
@@ -1955,7 +2039,7 @@ export class SiegeEngine {
       ctx.lineTo(-hw * 0.38, hh * 0.58);
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(7, 21, 16, 0.55)';
+      ctx.fillStyle = 'rgba(43, 29, 20, 0.52)';
       ctx.beginPath();
       ctx.moveTo(hw, -hh);
       ctx.lineTo(hw - 7, -hh);
@@ -1965,9 +2049,9 @@ export class SiegeEngine {
     }
 
     if (stage === 'critical') {
-      // Stage: critical (1-25%) — heavy structural split & amber-copper warning fissure
-      ctx.strokeStyle = '#C28D52';
-      ctx.lineWidth = 1.2;
+      // Stage: critical (1-25%) — heavy structural split & danger warning fissure
+      ctx.strokeStyle = this.theme.danger;
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(-hw * 0.65, hh * 0.1);
       ctx.lineTo(0, -hh * 0.05);
@@ -1992,7 +2076,7 @@ export class SiegeEngine {
       const poleBottom = -comp.h / 2;
       const poleTop = poleBottom - 26;
 
-      ctx.strokeStyle = '#B9A47A';
+      ctx.strokeStyle = this.theme.panelBorder;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(poleX, poleBottom);
@@ -2009,7 +2093,7 @@ export class SiegeEngine {
       ctx.closePath();
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(240, 243, 237, 0.35)';
+      ctx.strokeStyle = 'rgba(43, 29, 20, 0.42)';
       ctx.lineWidth = 0.8;
       ctx.stroke();
       ctx.restore();
@@ -2033,12 +2117,12 @@ export class SiegeEngine {
       const stage = getDamageStage(comp.hp, comp.maxHp);
       const barColor =
         stage === 'intact'
-          ? '#739B76'
+          ? '#7E5A2B'
           : stage === 'light'
-            ? '#B9A47A'
+            ? this.theme.accent2
             : stage === 'deep'
-              ? '#C28D52'
-              : '#A94B43';
+              ? this.theme.danger
+              : this.theme.accent;
 
       const barW = Math.max(38, Math.min(72, comp.w));
       const barH = 5;
@@ -2046,21 +2130,26 @@ export class SiegeEngine {
       const by = body.bounds.min.y - 12;
 
       ctx.save();
-      ctx.fillStyle = 'rgba(7, 21, 16, 0.88)';
+      ctx.fillStyle = this.theme.panel;
+      ctx.strokeStyle = this.theme.text;
+      ctx.lineWidth = 1;
       ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+      ctx.strokeRect(bx - 1, by - 1, barW + 2, barH + 2);
 
       ctx.fillStyle = barColor;
       ctx.fillRect(bx, by, barW * ratio, barH);
 
       if (isHovered) {
+        const label = `${comp.wallTypeName} · ${Math.ceil(comp.hp)}/${comp.maxHp} HP`;
         ctx.font = '600 10px Inter, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#F0F3ED';
-        ctx.fillText(
-          `${comp.wallTypeName} · ${Math.ceil(comp.hp)}/${comp.maxHp} HP`,
-          body.position.x,
-          by - 5,
-        );
+        const tw = ctx.measureText(label).width + 12;
+        ctx.fillStyle = this.theme.bgTop;
+        ctx.strokeStyle = this.theme.panelBorder;
+        ctx.fillRect(body.position.x - tw / 2, by - 19, tw, 15);
+        ctx.strokeRect(body.position.x - tw / 2, by - 19, tw, 15);
+        ctx.fillStyle = this.theme.text;
+        ctx.fillText(label, body.position.x, by - 8);
       }
       ctx.restore();
     }
@@ -2109,12 +2198,12 @@ export class SiegeEngine {
     ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(7, 21, 16, 0.72)';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(43, 29, 20, 0.85)';
+    ctx.lineWidth = 1.8;
     ctx.stroke();
 
     if (id === 'reinforced_stone') {
-      ctx.strokeStyle = '#B9A47A';
+      ctx.strokeStyle = this.theme.accent2;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(-radius * 0.85, 0);
@@ -2154,8 +2243,9 @@ export class SiegeEngine {
     for (const f of this.floatingScores) {
       ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
       ctx.font = f.major ? '700 13px Manrope, sans-serif' : '600 12px Manrope, sans-serif';
-      ctx.fillStyle = 'rgba(7, 21, 16, 0.75)';
-      ctx.fillText(f.text, f.x + 1, f.y + 1);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(248, 240, 220, 0.92)';
+      ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, f.x, f.y);
     }
@@ -2165,6 +2255,8 @@ export class SiegeEngine {
   public destroy(): void {
     this.destroyed = true;
     cancelAnimationFrame(this.rafId);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerup', this.handlePointerUp);

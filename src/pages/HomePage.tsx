@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Volume2, VolumeX, Settings, ArrowRight } from 'lucide-react';
-import { ASSET_MANIFEST } from '../assets/manifest';
+import { ASSET_MANIFEST, getBackdropImageStyle } from '../assets/manifest';
 import { soundEngine } from '../audio/soundEngine';
 import { TopNav } from '../components/TopNav';
-import { getTotalStars, useGameStore } from '../store/useGameStore';
+import { getTotalStars, isChapterUnlocked, useGameStore } from '../store/useGameStore';
 
 const AMBIENT_PARTICLES = Array.from({ length: 18 }, (_, i) => ({
   id: i,
@@ -47,8 +47,12 @@ export function HomePage() {
   };
 
   const handleContinueCampaign = () => {
+    const unlockedIds = progress.unlockedChapters.filter((id) => isChapterUnlocked(progress, id));
+    const safeChapterId = unlockedIds.includes(progress.currentChapter)
+      ? progress.currentChapter
+      : (unlockedIds[unlockedIds.length - 1] ?? 1);
     soundEngine.startAmbience(progress.currentDynasty);
-    navigate(`/chapter/${progress.currentChapter}/briefing`);
+    navigate(`/chapter/${safeChapterId}/briefing`);
   };
 
   const toggleAudio = () => {
@@ -62,11 +66,12 @@ export function HomePage() {
   return (
     <div
       onMouseMove={handleMouseMove}
-      className="relative flex min-h-screen w-full flex-col justify-between overflow-hidden bg-[#071510] text-[#F0F3ED]"
+      style={{ backgroundImage: 'var(--bg-gradient)' }}
+      className="relative flex min-h-screen w-full flex-col justify-between overflow-hidden bg-[var(--bg)] text-[var(--text)]"
     >
       <TopNav transparent />
 
-      {/* Full-screen Princess Dynasty panoramic background with environmental parallax */}
+      {/* Full-screen Dynasty panoramic background with environmental parallax */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {!imgError ? (
           <img
@@ -75,20 +80,22 @@ export function HomePage() {
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
             style={{
+              ...getBackdropImageStyle(ASSET_MANIFEST.homepage),
               transform: `scale(1.06) translate3d(${parallax.x}px, ${parallax.y}px, 0)`,
               transition: 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
+              opacity: ASSET_MANIFEST.homepage.uiOpacity,
             }}
-            className="h-full w-full object-cover object-center"
+            className="h-full w-full object-cover"
           />
         ) : (
-          <div className="h-full w-full bg-gradient-to-br from-[#10251E] via-[#071510] to-[#101714]" />
+          <div style={{ backgroundImage: 'var(--bg-gradient)' }} className="h-full w-full" />
         )}
 
-        {/* Measured Forest-Green editorial scrims for 4.5:1+ typography legibility */}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#071510]/92 via-[#071510]/68 to-[#071510]/22" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#071510] via-transparent to-[#071510]/45" />
+        {/* Warm Parchment editorial scrims for crisp 4.5:1+ typography legibility */}
+        <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg)]/95 via-[var(--bg)]/78 to-[var(--bg)]/26" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-transparent to-[var(--bg)]/52" />
 
-        {/* Subtle drifting atmospheric particles */}
+        {/* Subtle drifting atmospheric golden motes */}
         {progress.settings.particleEffects &&
           !progress.settings.reducedMotion &&
           AMBIENT_PARTICLES.map((p) => (
@@ -102,35 +109,35 @@ export function HomePage() {
                 animationDuration: `${p.duration}s`,
                 animationDelay: `${p.delay}s`,
               }}
-              className="animate-drift absolute rounded-full bg-[#D3DED6]/55"
+              className="animate-drift absolute rounded-full bg-[var(--accent-2)]/55"
             />
           ))}
       </div>
 
       {/* Main editorial hero composition */}
-      <main className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-center px-6 pt-28 pb-12 lg:px-12">
+      <main className="relative z-10 mx-auto flex w-full max-w-[1280px] flex-1 flex-col justify-center px-6 pt-28 pb-12 lg:px-10">
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
           className="max-w-2xl"
         >
-          <p className="font-cinzel text-xs tracking-[0.34em] text-[#B9A47A] sm:text-sm">
+          <p className="font-cinzel text-xs font-semibold tracking-[0.34em] text-[var(--accent-2-ink)] sm:text-sm">
             THE FALL OF DYNASTIES
           </p>
 
-          <h1 className="font-manrope mt-4 text-[clamp(3.1rem,6.8vw,5.6rem)] leading-[0.94] font-light tracking-[-0.035em] text-[#F0F3ED]">
+          <h1 className="font-manrope mt-4 text-[clamp(3.1rem,6.8vw,5.6rem)] leading-[0.94] font-light tracking-[-0.035em] text-[var(--text)]">
             castle
             <br />
             <span className="font-semibold">destroyer.</span>
           </h1>
 
-          <div className="mt-7 space-y-1 text-lg leading-relaxed font-light text-[#D3DED6] sm:text-xl">
+          <div className="mt-7 space-y-1 text-lg leading-relaxed font-light text-[var(--text)] sm:text-xl">
             <p>Every kingdom has a foundation.</p>
-            <p className="text-[#A8C5B2]">Every foundation can fall.</p>
+            <p className="font-medium text-[var(--text-muted)]">Every foundation can fall.</p>
           </div>
 
-          <p className="mt-5 max-w-lg text-sm leading-relaxed text-[#D3DED6]/80 sm:text-[15px]">
+          <p className="mt-5 max-w-lg text-sm leading-relaxed text-[var(--text-muted)] sm:text-[15px]">
             Master the art of siege warfare, perfect your trajectory, and bring legendary
             fortresses crashing down.
           </p>
@@ -140,7 +147,7 @@ export function HomePage() {
             <button
               type="button"
               onClick={handleEnterDynasty}
-              className="group inline-flex items-center gap-3 rounded border border-[#A8C5B2]/45 bg-[#23483A] px-7 py-3.5 text-xs font-semibold tracking-[0.18em] text-[#F0F3ED] uppercase transition-all duration-200 hover:border-[#F0F3ED]/60 hover:bg-[#2E5B4A] whitespace-nowrap"
+              className="group inline-flex items-center gap-3 rounded border border-[var(--panel-border)] bg-[var(--accent)] px-7 py-3.5 text-xs font-semibold tracking-[0.18em] text-[var(--bg)] uppercase transition-all duration-200 hover:bg-[var(--accent-hover)] whitespace-nowrap"
             >
               <span>ENTER THE DYNASTY</span>
               <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
@@ -150,7 +157,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={handleContinueCampaign}
-                className="inline-flex items-center gap-2 rounded border border-[#B9A47A]/55 bg-[#10251E]/85 px-6 py-3.5 text-xs font-medium tracking-[0.16em] text-[#F0F3ED] uppercase transition-colors hover:border-[#B9A47A] hover:bg-[#19352B] whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded border border-[var(--panel-border)] bg-[var(--panel)]/95 px-6 py-3.5 text-xs font-semibold tracking-[0.16em] text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)] whitespace-nowrap"
               >
                 <span>CONTINUE CAMPAIGN</span>
               </button>
@@ -158,14 +165,14 @@ export function HomePage() {
 
             <Link
               to="/how-to-play"
-              className="inline-flex items-center rounded border border-[#527563]/60 bg-[#071510]/60 px-6 py-3.5 text-xs font-medium tracking-[0.16em] text-[#D3DED6] uppercase transition-colors hover:border-[#A8C5B2] hover:text-[#F0F3ED] whitespace-nowrap"
+              className="inline-flex items-center rounded border border-[var(--panel-border)] bg-[var(--panel)]/90 px-6 py-3.5 text-xs font-semibold tracking-[0.16em] text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)] whitespace-nowrap"
             >
               HOW TO PLAY
             </Link>
           </div>
 
           {isReturningPlayer && (
-            <p className="mt-4 text-xs text-[#A8C5B2] tabular-nums">
+            <p className="mt-4 text-xs font-medium text-[var(--text-muted)] tabular-nums">
               Active Chronicle: Chapter {String(progress.currentChapter).padStart(2, '0')} ·{' '}
               {progress.completedChapters.length}/12 Chapters Complete · {totalStars}/36 Stars
             </p>
@@ -174,44 +181,44 @@ export function HomePage() {
       </main>
 
       {/* Bottom Campaign Metrics Strip + Ambient Sound & Settings Controls */}
-      <footer className="relative z-10 border-t border-[#23483A]/60 bg-[#071510]/78">
-        <div className="mx-auto flex max-w-[1440px] flex-col items-start justify-between gap-5 px-6 py-5 sm:flex-row sm:items-center lg:px-12">
+      <footer className="relative z-10 border-t border-[var(--panel-border)]/70 bg-[var(--panel)]/92">
+        <div className="mx-auto flex max-w-[1280px] flex-col items-start justify-between gap-5 px-6 py-5 sm:flex-row sm:items-center lg:px-10">
           <div className="grid w-full grid-cols-2 gap-x-10 gap-y-3 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <div className="flex items-baseline gap-2.5">
-              <span className="font-manrope text-lg font-semibold text-[#F0F3ED] tabular-nums">
+              <span className="font-manrope text-lg font-semibold text-[var(--text)] tabular-nums">
                 04
               </span>
-              <span className="text-[11px] tracking-[0.18em] text-[#A8C5B2] uppercase">
+              <span className="text-[11px] tracking-[0.18em] text-[var(--text-muted)] uppercase">
                 DYNASTIES
               </span>
             </div>
 
-            <div className="hidden h-3.5 w-px bg-[#23483A] sm:block" />
+            <div className="hidden h-3.5 w-px bg-[var(--panel-border)]/60 sm:block" />
 
             <div className="flex items-baseline gap-2.5">
-              <span className="font-manrope text-lg font-semibold text-[#F0F3ED] tabular-nums">
+              <span className="font-manrope text-lg font-semibold text-[var(--text)] tabular-nums">
                 12
               </span>
-              <span className="text-[11px] tracking-[0.18em] text-[#A8C5B2] uppercase">
+              <span className="text-[11px] tracking-[0.18em] text-[var(--text-muted)] uppercase">
                 CHAPTERS
               </span>
             </div>
 
-            <div className="hidden h-3.5 w-px bg-[#23483A] sm:block" />
+            <div className="hidden h-3.5 w-px bg-[var(--panel-border)]/60 sm:block" />
 
             <div className="flex items-baseline gap-2.5">
-              <span className="font-manrope text-lg font-semibold text-[#F0F3ED] tabular-nums">
+              <span className="font-manrope text-lg font-semibold text-[var(--text)] tabular-nums">
                 36
               </span>
-              <span className="text-[11px] tracking-[0.18em] text-[#A8C5B2] uppercase">
+              <span className="text-[11px] tracking-[0.18em] text-[var(--text-muted)] uppercase">
                 STARS
               </span>
             </div>
 
-            <div className="hidden h-3.5 w-px bg-[#23483A] sm:block" />
+            <div className="hidden h-3.5 w-px bg-[var(--panel-border)]/60 sm:block" />
 
             <div className="flex items-baseline gap-2.5">
-              <span className="text-[11px] tracking-[0.18em] text-[#B9A47A] uppercase">
+              <span className="text-[11px] font-semibold tracking-[0.18em] text-[var(--accent-2-ink)] uppercase">
                 REAL-TIME DESTRUCTION
               </span>
             </div>
@@ -222,12 +229,12 @@ export function HomePage() {
               type="button"
               onClick={toggleAudio}
               aria-label={progress.settings.muted ? 'Unmute Ambient Audio' : 'Mute Ambient Audio'}
-              className="inline-flex items-center gap-2 rounded border border-[#23483A] bg-[#10251E]/80 px-3 py-1.5 text-xs text-[#D3DED6] transition-colors hover:border-[#527563] hover:text-[#F0F3ED]"
+              className="inline-flex items-center gap-2 rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 px-3 py-1.5 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
             >
               {progress.settings.muted ? (
-                <VolumeX className="h-3.5 w-3.5 text-[#A8C5B2]" />
+                <VolumeX className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               ) : (
-                <Volume2 className="h-3.5 w-3.5 text-[#B9A47A]" />
+                <Volume2 className="h-3.5 w-3.5 text-[var(--accent-2)]" />
               )}
               <span>{progress.settings.muted ? 'Sound Off' : 'Ambient Audio'}</span>
             </button>
@@ -235,9 +242,9 @@ export function HomePage() {
             <Link
               to="/settings"
               aria-label="Settings"
-              className="inline-flex items-center gap-1.5 rounded border border-[#23483A] bg-[#10251E]/80 px-3 py-1.5 text-xs text-[#D3DED6] transition-colors hover:border-[#527563] hover:text-[#F0F3ED]"
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 px-3 py-1.5 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
             >
-              <Settings className="h-3.5 w-3.5 text-[#A8C5B2]" />
+              <Settings className="h-3.5 w-3.5 text-[var(--accent-2-ink)]" />
               <span>Settings</span>
             </Link>
           </div>

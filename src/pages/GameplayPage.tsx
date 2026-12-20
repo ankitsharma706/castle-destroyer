@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight,
   Check,
@@ -20,7 +20,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { ASSET_MANIFEST, getChapterBackdrop } from '../assets/manifest';
+import { ASSET_MANIFEST, getBackdropImageStyle, getChapterBackdrop } from '../assets/manifest';
 import { soundEngine } from '../audio/soundEngine';
 import { CHAPTERS, DYNASTIES, getChapterById, getDynastyById } from '../data/chapters';
 import { LAUNCHER_ORDER, LAUNCHERS, LauncherId } from '../data/launchers';
@@ -30,7 +30,7 @@ import {
   SiegeEngine,
   SiegeHudSnapshot,
 } from '../engine/SiegeEngine';
-import { isCampaignComplete, useGameStore } from '../store/useGameStore';
+import { isCampaignComplete, isChapterUnlocked, useGameStore } from '../store/useGameStore';
 
 interface DecisionAssessmentResult {
   model: string;
@@ -138,18 +138,14 @@ export function GameplayPage() {
   const [assessment, setAssessment] = useState<DecisionAssessmentResult | null>(null);
   const [assessmentLoading, setAssessmentLoading] = useState(false);
 
-  // Redirect back if player navigates directly to a locked chapter URL
-  useEffect(() => {
-    if (!progress.unlockedChapters.includes(chapter.id)) {
-      navigate('/campaign', { replace: true });
-    }
-  }, [chapter.id, navigate, progress.unlockedChapters]);
+  const canPlayChapter = isChapterUnlocked(progress, chapter.id);
 
-  // Sync audio & ambience
+  // Sync audio & ambience only when chapter is legitimately unlocked
   useEffect(() => {
+    if (!canPlayChapter) return;
     soundEngine.syncSettings(progress.settings);
     soundEngine.startAmbience(dynasty.audioProfile);
-  }, [dynasty.audioProfile, progress.settings]);
+  }, [canPlayChapter, dynasty.audioProfile, progress.settings]);
 
   const requestTacticalAssessment = useCallback(
     async (result: SiegeCompletionPayload) => {
@@ -192,12 +188,14 @@ export function GameplayPage() {
 
   // Mount decoupled Matter.js + HTML5 Canvas engine once per chapter/restart
   useEffect(() => {
+    if (!canPlayChapter) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     setCompletion(null);
     setSaveMeta(null);
     setAssessment(null);
+    setObjectivesOpen(false);
     setDynastyConqueredTransition(null);
 
     const selectedBackdrop = useGameStore.getState().progress.selectedBackdropByChapter[chapter.id];
@@ -244,7 +242,7 @@ export function GameplayPage() {
       engine.destroy();
       engineRef.current = null;
     };
-  }, [chapter, runNonce, recordChapterAttempt, requestTacticalAssessment]);
+  }, [canPlayChapter, chapter, runNonce, recordChapterAttempt, requestTacticalAssessment]);
 
   useEffect(() => {
     engineRef.current?.updateSettings(progress.settings);
@@ -330,11 +328,18 @@ export function GameplayPage() {
 
   const handleNextChapter = () => {
     const latestProgress = useGameStore.getState().progress;
+    if (!completion?.victory || !latestProgress.completedChapters.includes(chapter.id)) {
+      return;
+    }
     if (chapter.id === CHAPTERS.length && isCampaignComplete(latestProgress)) {
       navigate('/ending');
       return;
     }
     const nextId = Math.min(CHAPTERS.length, chapter.id + 1);
+    if (!isChapterUnlocked(latestProgress, nextId)) {
+      navigate('/campaign');
+      return;
+    }
     const nextChapter = getChapterById(nextId);
 
     // When completing the final chapter of a dynasty, show the DYNASTY CONQUERED transition
@@ -381,46 +386,46 @@ export function GameplayPage() {
     ? getDynastyById(dynastyConqueredTransition)
     : null;
 
+  if (!canPlayChapter) {
+    return <Navigate to="/campaign" replace />;
+  }
+
   return (
     <div
       ref={containerRef}
-      className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#071510] text-[#F0F3ED] select-none"
+      style={{ backgroundImage: 'var(--bg-gradient)' }}
+      className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)] select-none"
     >
-      {/* Full-Viewport Isolated Canvas Arena */}
-      <div className="relative flex-1 overflow-hidden">
-        <canvas ref={canvasRef} className="block h-full w-full touch-none" />
-
-        {/* TOP HUD BAR: Top-Left (Dynasty/Chapter), Top-Center (Score/Required + Destruction/Required), Top-Right (Ammo + Controls) */}
-        <div className="pointer-events-none absolute top-0 right-0 left-0 z-20 flex flex-wrap items-start justify-between gap-2.5 px-4 py-3 sm:px-6">
+      {/* DEDICATED TOP HUD HEADER: sits cleanly above the battlefield without covering fortresses */}
+      <header className="relative z-20 border-b border-[var(--panel-border)] bg-[var(--panel)]/96 px-3 py-2 shadow-sm sm:px-5">
+        <div className="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2.5">
           {/* Top-Left: Dynasty name, Chapter number, Chapter title + Collapsible Objectives */}
-          <div className="pointer-events-auto flex flex-col gap-1.5">
-            <div className="flex items-center gap-3 rounded border border-[#23483A] bg-[#071510]/90 px-3.5 py-2">
-              <div>
-                <p className="font-cinzel text-[10px] tracking-[0.22em] text-[#B9A47A]">
-                  {dynasty.name}
-                </p>
-                <p className="font-manrope text-xs font-medium text-[#F0F3ED]">
-                  Chapter {chapter.code} · {chapter.title}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setObjectivesOpen((v) => !v)}
-                className="ml-1 inline-flex items-center gap-1 rounded border border-[#23483A] bg-[#10251E] px-2 py-1 text-[10px] tracking-wider text-[#A8C5B2] uppercase transition-colors hover:border-[#527563] hover:text-[#F0F3ED]"
-              >
-                <Target className="h-3 w-3 text-[#B9A47A]" />
-                <span>Objectives</span>
-                {objectivesOpen ? (
-                  <ChevronUp className="h-3 w-3" />
-                ) : (
-                  <ChevronDown className="h-3 w-3" />
-                )}
-              </button>
+          <div className="relative flex items-center gap-2.5">
+            <div>
+              <p className="font-cinzel text-[10px] font-semibold tracking-[0.2em] text-[var(--accent-2-ink)]">
+                {dynasty.name}
+              </p>
+              <p className="font-manrope text-xs font-semibold text-[var(--text)]">
+                Chapter {chapter.code} · {chapter.title}
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setObjectivesOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded border border-[var(--panel-border)] bg-[var(--bg)] px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
+            >
+              <Target className="h-3 w-3 text-[var(--accent)]" />
+              <span>Objectives</span>
+              {objectivesOpen ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
 
             {objectivesOpen && (
-              <div className="w-72 rounded border border-[#23483A] bg-[#071510]/94 p-3 text-xs">
-                <p className="mb-2 text-[10px] font-medium tracking-[0.16em] text-[#B9A47A] uppercase">
+              <div className="absolute top-full left-0 z-30 mt-2 w-76 rounded border border-[var(--panel-border)] bg-[var(--panel)] p-3 text-xs shadow-xl">
+                <p className="mb-2 text-[10px] font-semibold tracking-[0.16em] text-[var(--accent-2-ink)] uppercase">
                   Mandatory Siege Objectives
                 </p>
                 <div className="space-y-1.5">
@@ -433,17 +438,17 @@ export function GameplayPage() {
                         <span
                           className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-xs border ${
                             obj.completed
-                              ? 'border-[#739B76] bg-[#739B76]/20 text-[#739B76]'
-                              : 'border-[#527563]/60 text-transparent'
+                              ? 'border-[var(--panel-border)] bg-[var(--accent-2)] text-[var(--text)]'
+                              : 'border-[var(--panel-border)]/70 text-transparent'
                           }`}
                         >
                           <Check className="h-2.5 w-2.5 stroke-[2.5]" />
                         </span>
-                        <span className={obj.completed ? 'text-[#F0F3ED]' : 'text-[#D3DED6]/85'}>
+                        <span className={obj.completed ? 'font-semibold text-[var(--text)]' : 'text-[var(--text-muted)]'}>
                           {obj.label}
                         </span>
                       </span>
-                      <span className="shrink-0 text-[10px] text-[#A8C5B2] tabular-nums">
+                      <span className="shrink-0 text-[10px] font-medium text-[var(--text-muted)] tabular-nums">
                         {obj.progressText}
                       </span>
                     </div>
@@ -454,49 +459,49 @@ export function GameplayPage() {
           </div>
 
           {/* Top-Center: Current Score / Required Score & Destruction % / Required Destruction % */}
-          <div className="pointer-events-auto flex items-center gap-4 rounded border border-[#23483A] bg-[#071510]/90 px-4 py-2 text-xs sm:gap-5">
+          <div className="flex items-center gap-4 rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 px-3.5 py-1.5 text-xs sm:gap-5">
             <div>
-              <span className="text-[10px] tracking-[0.14em] text-[#A8C5B2] uppercase">
+              <span className="text-[10px] font-medium tracking-[0.14em] text-[var(--text-muted)] uppercase">
                 Score / Req
               </span>
               <p className="font-manrope text-sm font-semibold tabular-nums">
                 <span
                   className={
-                    hud.score >= hud.requiredScore ? 'text-[#739B76]' : 'text-[#F0F3ED]'
+                    hud.score >= hud.requiredScore ? 'text-[var(--accent)]' : 'text-[var(--text)]'
                   }
                 >
                   {hud.score.toLocaleString()}
                 </span>
-                <span className="text-[#527563]"> / </span>
-                <span className="text-[#A8C5B2]">{hud.requiredScore.toLocaleString()}</span>
+                <span className="text-[var(--text-muted)]"> / </span>
+                <span className="text-[var(--text-muted)]">{hud.requiredScore.toLocaleString()}</span>
               </p>
             </div>
 
-            <div className="h-6 w-px bg-[#23483A]" />
+            <div className="h-6 w-px bg-[var(--panel-border)]/65" />
 
-            <div className="min-w-[140px]">
+            <div className="min-w-[132px]">
               <div className="flex items-center justify-between text-[10px] tracking-[0.12em] uppercase">
-                <span className="text-[#A8C5B2]">Destruction</span>
+                <span className="font-medium text-[var(--text-muted)]">Destruction</span>
                 <span className="font-semibold tabular-nums">
                   <span
                     className={
                       hud.destructionPercent >= hud.requiredDestructionPercent
-                        ? 'text-[#739B76]'
-                        : 'text-[#F0F3ED]'
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--text)]'
                     }
                   >
                     {Math.round(hud.destructionPercent)}%
                   </span>
-                  <span className="text-[#527563]"> / {hud.requiredDestructionPercent}%</span>
+                  <span className="text-[var(--text-muted)]"> / {hud.requiredDestructionPercent}%</span>
                 </span>
               </div>
-              <div className="relative mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#10251E]">
+              <div className="relative mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--panel)]">
                 <div
                   style={{ width: `${Math.min(100, hud.destructionPercent)}%` }}
                   className={`h-full transition-all duration-150 ${
                     hud.destructionPercent >= hud.requiredDestructionPercent
-                      ? 'bg-[#739B76]'
-                      : 'bg-[#B9A47A]'
+                      ? 'bg-[var(--accent)]'
+                      : 'bg-[var(--accent-2)]'
                   }`}
                 />
               </div>
@@ -504,23 +509,23 @@ export function GameplayPage() {
           </div>
 
           {/* Top-Right: Remaining Projectiles, Pause, Restart, Sound, Fullscreen */}
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded border border-[#23483A] bg-[#071510]/90 p-1.5">
+          <div className="flex items-center gap-1 rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 p-1">
             <div className="px-2.5 py-0.5 text-right">
-              <p className="text-[9px] tracking-[0.14em] text-[#A8C5B2] uppercase">Shots</p>
-              <p className="font-manrope text-xs font-semibold text-[#F0F3ED] tabular-nums">
+              <p className="text-[9px] font-medium tracking-[0.14em] text-[var(--text-muted)] uppercase">Shots</p>
+              <p className="font-manrope text-xs font-semibold text-[var(--text)] tabular-nums">
                 {hud.totalAmmoRemaining} left
               </p>
             </div>
 
-            <div className="h-5 w-px bg-[#23483A]" />
+            <div className="h-5 w-px bg-[var(--panel-border)]/65" />
 
             {canConcludeEarly && (
               <button
                 type="button"
                 onClick={() => engineRef.current?.concludeSiegeEarly()}
-                className="mx-1 inline-flex items-center gap-1.5 rounded bg-[#23483A] px-2.5 py-1.5 text-[11px] font-medium text-[#F0F3ED] transition-colors hover:bg-[#2E5B4A]"
+                className="mx-1 inline-flex items-center gap-1.5 rounded border border-[var(--panel-border)] bg-[var(--accent)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--bg)] transition-colors hover:bg-[var(--accent-hover)]"
               >
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#739B76]" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-[var(--bg)]" />
                 <span>Claim Victory</span>
               </button>
             )}
@@ -528,7 +533,7 @@ export function GameplayPage() {
               type="button"
               onClick={() => engineRef.current?.setPaused(!hud.isPaused)}
               title="Pause (P / Esc)"
-              className="rounded p-2 text-[#D3DED6] transition-colors hover:bg-[#10251E] hover:text-[#F0F3ED]"
+              className="rounded p-1.5 text-[var(--text)] transition-colors hover:bg-[var(--panel)] hover:text-[var(--accent)]"
             >
               {hud.isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
             </button>
@@ -536,7 +541,7 @@ export function GameplayPage() {
               type="button"
               onClick={handleRestart}
               title="Restart Chapter (R)"
-              className="rounded p-2 text-[#D3DED6] transition-colors hover:bg-[#10251E] hover:text-[#F0F3ED]"
+              className="rounded p-1.5 text-[var(--text)] transition-colors hover:bg-[var(--panel)] hover:text-[var(--accent)]"
             >
               <RotateCcw className="h-4 w-4" />
             </button>
@@ -544,29 +549,34 @@ export function GameplayPage() {
               type="button"
               onClick={() => updateSettings({ muted: !progress.settings.muted })}
               title="Toggle Sound"
-              className="rounded p-2 text-[#D3DED6] transition-colors hover:bg-[#10251E] hover:text-[#F0F3ED]"
+              className="rounded p-1.5 text-[var(--text)] transition-colors hover:bg-[var(--panel)] hover:text-[var(--accent)]"
             >
               {progress.settings.muted ? (
-                <VolumeX className="h-4 w-4 text-[#A8C5B2]" />
+                <VolumeX className="h-4 w-4 text-[var(--text-muted)]" />
               ) : (
-                <Volume2 className="h-4 w-4 text-[#B9A47A]" />
+                <Volume2 className="h-4 w-4 text-[var(--accent)]" />
               )}
             </button>
             <button
               type="button"
               onClick={toggleFullscreen}
               title="Toggle Fullscreen"
-              className="rounded p-2 text-[#D3DED6] transition-colors hover:bg-[#10251E] hover:text-[#F0F3ED]"
+              className="rounded p-1.5 text-[var(--text)] transition-colors hover:bg-[var(--panel)] hover:text-[var(--accent)]"
             >
               {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
             </button>
           </div>
         </div>
+      </header>
+
+      {/* Unobstructed Framed Canvas Arena */}
+      <div className="relative mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-hidden border-x border-[var(--panel-border)]/50 bg-[var(--bg)]">
+        <canvas ref={canvasRef} className="block h-full w-full touch-none" />
       </div>
 
       {/* BOTTOM HUD DOCK: Bottom-Left (Projectile Inventory), Bottom-Center (Angle/Power/Trajectory), Bottom-Right (LAUNCH) */}
-      <div className="z-20 border-t border-[#23483A] bg-[#071510] px-4 py-2.5 sm:px-6">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
+      <div className="z-20 border-t border-[var(--panel-border)] bg-[var(--panel)] px-3 py-2 sm:px-5">
+        <div className="mx-auto flex w-full max-w-[1360px] flex-wrap items-center justify-between gap-2.5 xl:flex-nowrap">
           {/* Bottom-Left: Projectile Inventory (Unlocked & Locked status, Quantity, Mass, Multiplier) */}
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -588,12 +598,12 @@ export function GameplayPage() {
                     }
                     className={`flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs transition-colors ${
                       !unlocked
-                        ? 'cursor-not-allowed border-[#10251E] bg-[#0A1410] text-[#527563]/65'
+                        ? 'cursor-not-allowed border-[var(--panel-border)]/45 bg-[var(--bg)]/50 text-[var(--text-muted)]/70'
                         : selected
-                          ? 'border-[#B9A47A] bg-[#23483A] text-[#F0F3ED]'
+                          ? 'border-[var(--panel-border)] bg-[var(--accent)] font-medium text-[var(--bg)]'
                           : count > 0
-                            ? 'border-[#23483A] bg-[#10251E] text-[#D3DED6] hover:border-[#527563]'
-                            : 'cursor-not-allowed border-[#10251E] bg-[#0B1712] text-[#527563] opacity-55'
+                            ? 'border-[var(--panel-border)] bg-[var(--bg)] text-[var(--text)] hover:border-[var(--accent)]'
+                            : 'cursor-not-allowed border-[var(--panel-border)]/45 bg-[var(--bg)]/55 text-[var(--text-muted)] opacity-55'
                     }`}
                   >
                     {unlocked ? (
@@ -602,30 +612,30 @@ export function GameplayPage() {
                         className="h-3 w-3 rounded-full border"
                       />
                     ) : (
-                      <Lock className="h-3 w-3 text-[#527563]" />
+                      <Lock className="h-3 w-3 text-[var(--text-muted)]" />
                     )}
                     <span className="whitespace-nowrap">{spec.shortName}</span>
                     {unlocked ? (
                       <span className="font-semibold tabular-nums">×{count}</span>
                     ) : (
-                      <span className="text-[10px] text-[#527563]">Ch.{spec.unlockChapter}</span>
+                      <span className="text-[10px] opacity-80">Ch.{spec.unlockChapter}</span>
                     )}
                   </button>
                 );
               })}
             </div>
-            <p className="text-[10px] text-[#A8C5B2]">
-              <strong className="text-[#F0F3ED]">{selectedSpec.name}</strong> ·{' '}
+            <p className="text-[10px] text-[var(--text-muted)]">
+              <strong className="text-[var(--text)]">{selectedSpec.name}</strong> ·{' '}
               {selectedSpec.relativeMassLabel} · {selectedSpec.impactMultiplier}× Impact
               {selectedSpec.specialAbility ? (
-                <span className="text-[#B9A47A]"> · Special Effect Active</span>
+                <span className="font-semibold text-[var(--danger)]"> · Special Effect Active</span>
               ) : null}
             </p>
           </div>
 
           {/* Bottom-Center: Launcher, Angle, Power & Trajectory Preview */}
           <div className="flex flex-wrap items-center gap-4 text-xs">
-            <div className="flex items-center gap-1 rounded border border-[#23483A] bg-[#10251E] p-0.5">
+            <div className="flex items-center gap-1 rounded border border-[var(--panel-border)] bg-[var(--bg)] p-0.5">
               {LAUNCHER_ORDER.map((lid) => {
                 const lSpec = LAUNCHERS[lid];
                 const active = progress.selectedLauncher === lid;
@@ -642,8 +652,8 @@ export function GameplayPage() {
                     }
                     className={`rounded px-2 py-1 text-[11px] transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-[#23483A] font-medium text-[#F0F3ED]'
-                        : 'text-[#A8C5B2] hover:text-[#F0F3ED] disabled:opacity-50'
+                        ? 'bg-[var(--accent)] font-semibold text-[var(--bg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50'
                     }`}
                   >
                     {lSpec.shortName}
@@ -653,8 +663,8 @@ export function GameplayPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <label htmlFor="launch-angle" className="text-[#A8C5B2] whitespace-nowrap">
-                Angle <strong className="text-[#F0F3ED] tabular-nums">{hud.angleDeg}°</strong>
+              <label htmlFor="launch-angle" className="text-[var(--text-muted)] whitespace-nowrap">
+                Angle <strong className="text-[var(--text)] tabular-nums">{hud.angleDeg}°</strong>
               </label>
               <input
                 id="launch-angle"
@@ -663,13 +673,13 @@ export function GameplayPage() {
                 max={78}
                 value={hud.angleDeg}
                 onChange={(e) => engineRef.current?.setAim(Number(e.target.value), hud.powerPercent)}
-                className="w-24 accent-[#A8C5B2] sm:w-28"
+                className="w-24 accent-[var(--accent)] sm:w-28"
               />
             </div>
 
             <div className="flex items-center gap-2">
-              <label htmlFor="launch-power" className="text-[#A8C5B2] whitespace-nowrap">
-                Power <strong className="text-[#F0F3ED] tabular-nums">{hud.powerPercent}%</strong>
+              <label htmlFor="launch-power" className="text-[var(--text-muted)] whitespace-nowrap">
+                Power <strong className="text-[var(--text)] tabular-nums">{hud.powerPercent}%</strong>
               </label>
               <input
                 id="launch-power"
@@ -678,14 +688,14 @@ export function GameplayPage() {
                 max={100}
                 value={hud.powerPercent}
                 onChange={(e) => engineRef.current?.setAim(hud.angleDeg, Number(e.target.value))}
-                className="w-24 accent-[#B9A47A] sm:w-28"
+                className="w-24 accent-[var(--accent-2)] sm:w-28"
               />
             </div>
 
             <button
               type="button"
               onClick={() => setShowTrajectory((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded border border-[#23483A] bg-[#10251E] px-2.5 py-1.5 text-xs text-[#D3DED6] transition-colors hover:border-[#527563]"
+              className="inline-flex items-center gap-1.5 rounded border border-[var(--panel-border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
             >
               {showTrajectory ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
               <span className="hidden sm:inline">Trajectory</span>
@@ -697,7 +707,7 @@ export function GameplayPage() {
             type="button"
             disabled={!hud.canFire}
             onClick={() => engineRef.current?.launchProjectile()}
-            className="rounded border border-[#A8C5B2]/60 bg-[#23483A] px-8 py-2.5 text-sm font-semibold tracking-[0.2em] text-[#F0F3ED] uppercase transition-colors hover:border-[#F0F3ED] hover:bg-[#2E5B4A] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+            className="rounded border border-[var(--panel-border)] bg-[var(--accent)] px-8 py-2.5 text-sm font-semibold tracking-[0.2em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
           >
             LAUNCH
           </button>
@@ -706,11 +716,11 @@ export function GameplayPage() {
 
       {/* Pause Modal */}
       {hud.isPaused && !completion && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#071510]/85 px-4">
-          <div className="w-full max-w-sm rounded-lg border border-[#23483A] bg-[#10251E] p-7 text-center">
-            <p className="font-cinzel text-xs tracking-[0.28em] text-[#B9A47A]">SIEGE PAUSED</p>
-            <h2 className="font-cinzel mt-2 text-2xl text-[#F0F3ED]">{chapter.title}</h2>
-            <p className="mt-2 text-xs text-[#A8C5B2]">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--text)]/55 px-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-sm rounded-lg border-2 border-[var(--panel-border)] bg-[var(--panel)] p-7 text-center shadow-2xl">
+            <p className="font-cinzel text-xs font-semibold tracking-[0.28em] text-[var(--accent-2-ink)]">SIEGE PAUSED</p>
+            <h2 className="font-cinzel mt-2 text-2xl text-[var(--text)]">{chapter.title}</h2>
+            <p className="mt-2 text-xs text-[var(--text-muted)]">
               Hover any castle component to inspect its structural health. Drag near the trebuchet or
               use Arrow keys + Space to fire.
             </p>
@@ -718,28 +728,28 @@ export function GameplayPage() {
               <button
                 type="button"
                 onClick={() => engineRef.current?.setPaused(false)}
-                className="w-full rounded bg-[#23483A] py-3 text-xs font-semibold tracking-[0.16em] text-[#F0F3ED] uppercase transition-colors hover:bg-[#2E5B4A]"
+                className="w-full rounded border border-[var(--panel-border)] bg-[var(--accent)] py-3 text-xs font-semibold tracking-[0.16em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)]"
               >
                 Resume Siege
               </button>
               <button
                 type="button"
                 onClick={handleRestart}
-                className="w-full rounded border border-[#527563]/65 py-2.5 text-xs font-medium tracking-[0.14em] text-[#D3DED6] uppercase transition-colors hover:border-[#A8C5B2] hover:text-[#F0F3ED]"
+                className="w-full rounded border border-[var(--panel-border)] bg-[var(--bg)] py-2.5 text-xs font-semibold tracking-[0.14em] text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
               >
                 Restart Chapter
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/settings')}
-                className="w-full rounded border border-[#23483A] py-2.5 text-xs text-[#A8C5B2] transition-colors hover:text-[#F0F3ED]"
+                className="w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
               >
                 Audio & Graphics Settings
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/campaign')}
-                className="w-full rounded border border-[#23483A] py-2.5 text-xs text-[#A8C5B2] transition-colors hover:text-[#F0F3ED]"
+                className="w-full rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 py-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
               >
                 Return to Campaign Map
               </button>
@@ -750,29 +760,32 @@ export function GameplayPage() {
 
       {/* Cinematic Chapter Results Overlay with Dynasty Artwork Background */}
       {completion && !dynastyConqueredTransition && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#071510]/94 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[var(--bg)]/95 p-4">
           <div className="pointer-events-none fixed inset-0">
             <img
               src={activeBackdrop.backdrop}
               alt={activeBackdrop.alt}
               referrerPolicy="no-referrer"
-              style={{ objectPosition: `50% ${Math.round((activeBackdrop.cropY ?? 0.5) * 100)}%` }}
-              className="h-full w-full object-cover opacity-24"
+              style={{
+                ...getBackdropImageStyle(activeBackdrop),
+                opacity: Math.min(0.28, activeBackdrop.uiOpacity ?? 0.25),
+              }}
+              className="h-full w-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#071510] via-[#071510]/82 to-[#071510]/90" />
+            <div className="absolute inset-0 bg-gradient-to-b from-[var(--bg)]/85 via-[var(--bg)]/78 to-[var(--bg)]/94" />
           </div>
 
-          <div className="relative z-10 my-auto w-full max-w-2xl rounded-lg border border-[#23483A] bg-[#10251E]/95 p-7 sm:p-9">
+          <div className="relative z-10 my-auto w-full max-w-2xl rounded-lg border-2 border-[var(--panel-border)] bg-[var(--panel)]/96 p-7 shadow-2xl sm:p-9">
             <div className="text-center">
-              <p className="font-cinzel text-xs tracking-[0.28em] text-[#B9A47A]">
+              <p className={`font-cinzel text-xs font-semibold tracking-[0.28em] ${completion.victory ? 'text-[var(--accent-2-ink)]' : 'text-[var(--danger)]'}`}>
                 {completion.victory
                   ? `${dynasty.name} · CHAPTER ${chapter.code}`
                   : 'THE FORTRESS STILL STANDS'}
               </p>
-              <h2 className="font-cinzel mt-2 text-3xl font-semibold tracking-wide text-[#F0F3ED] sm:text-4xl">
+              <h2 className="font-cinzel mt-2 text-3xl font-semibold tracking-wide text-[var(--text)] sm:text-4xl">
                 {completion.victory ? 'CHAPTER COMPLETE' : 'MISSION FAILED'}
               </h2>
-              <p className="mt-1 text-sm text-[#A8C5B2]">{chapter.title}</p>
+              <p className="mt-1 text-sm text-[var(--text-muted)]">{chapter.title}</p>
 
               {/* Three-star rating */}
               <div className="mt-5 flex items-center justify-center gap-3">
@@ -781,8 +794,8 @@ export function GameplayPage() {
                     key={n}
                     className={`h-8 w-8 transition-transform ${
                       n <= completion.stars
-                        ? 'scale-105 fill-[#B9A47A] text-[#B9A47A]'
-                        : 'text-[#23483A]'
+                        ? 'scale-105 fill-[var(--accent-2)] text-[var(--accent-2)]'
+                        : 'text-[var(--text-muted)]/35'
                     }`}
                   />
                 ))}
@@ -791,11 +804,11 @@ export function GameplayPage() {
 
             {/* Failure Diagnostics: Exact Incomplete Objectives */}
             {!completion.victory && completion.incompleteReasons.length > 0 && (
-              <div className="mt-5 rounded border border-[#A94B43]/60 bg-[#071510]/80 p-4 text-xs">
-                <p className="font-medium tracking-[0.14em] text-[#C28D52] uppercase">
+              <div className="mt-5 rounded border border-[var(--danger)] bg-[var(--bg)]/90 p-4 text-xs">
+                <p className="font-semibold tracking-[0.14em] text-[var(--danger)] uppercase">
                   Incomplete Objectives
                 </p>
-                <ul className="mt-2 space-y-1 text-[#D3DED6]">
+                <ul className="mt-2 space-y-1 text-[var(--text)]">
                   {completion.incompleteReasons.map((reason) => (
                     <li key={reason}>• {reason}</li>
                   ))}
@@ -804,64 +817,64 @@ export function GameplayPage() {
             )}
 
             {/* Complete Siege Metrics */}
-            <div className="mt-6 grid grid-cols-2 gap-3 border-y border-[#23483A] py-5 sm:grid-cols-3">
+            <div className="mt-6 grid grid-cols-2 gap-3 border-y border-[var(--panel-border)]/70 py-5 sm:grid-cols-3">
               <div>
-                <p className="text-[11px] tracking-[0.12em] text-[#A8C5B2] uppercase">
+                <p className="text-[11px] tracking-[0.12em] text-[var(--text-muted)] uppercase">
                   {completion.victory ? 'Final Score' : 'Achieved Score'}
                 </p>
-                <p className="font-manrope mt-1 text-xl font-semibold text-[#F0F3ED] tabular-nums">
+                <p className="font-manrope mt-1 text-xl font-semibold text-[var(--text)] tabular-nums">
                   {completion.score.toLocaleString()}
                 </p>
-                <p className="text-[11px] text-[#A8C5B2] tabular-nums">
+                <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
                   Required: {completion.requiredScore.toLocaleString()}
                   {saveMeta?.newBestScore ? ' · New Best' : ''}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] tracking-[0.12em] text-[#A8C5B2] uppercase">
+                <p className="text-[11px] tracking-[0.12em] text-[var(--text-muted)] uppercase">
                   Destruction Achieved
                 </p>
-                <p className="font-manrope mt-1 text-xl font-semibold text-[#F0F3ED] tabular-nums">
+                <p className="font-manrope mt-1 text-xl font-semibold text-[var(--text)] tabular-nums">
                   {completion.destructionPercent.toFixed(1)}%
                 </p>
-                <p className="text-[11px] text-[#A8C5B2] tabular-nums">
+                <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
                   Required: {completion.requiredDestructionPercent}%
                 </p>
               </div>
               <div>
-                <p className="text-[11px] tracking-[0.12em] text-[#A8C5B2] uppercase">Best Score</p>
-                <p className="font-manrope mt-1 text-xl font-semibold text-[#F0F3ED] tabular-nums">
+                <p className="text-[11px] tracking-[0.12em] text-[var(--text-muted)] uppercase">Best Score</p>
+                <p className="font-manrope mt-1 text-xl font-semibold text-[var(--text)] tabular-nums">
                   {bestScoreForChapter.toLocaleString()}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] tracking-[0.12em] text-[#A8C5B2] uppercase">
+                <p className="text-[11px] tracking-[0.12em] text-[var(--text-muted)] uppercase">
                   Walls Destroyed
                 </p>
-                <p className="font-manrope mt-1 text-base font-medium text-[#D3DED6] tabular-nums">
+                <p className="font-manrope mt-1 text-base font-medium text-[var(--text)] tabular-nums">
                   {completion.wallsDestroyed}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] tracking-[0.12em] text-[#A8C5B2] uppercase">
+                <p className="text-[11px] tracking-[0.12em] text-[var(--text-muted)] uppercase">
                   Towers Destroyed
                 </p>
-                <p className="font-manrope mt-1 text-base font-medium text-[#D3DED6] tabular-nums">
+                <p className="font-manrope mt-1 text-base font-medium text-[var(--text)] tabular-nums">
                   {completion.towersDestroyed}
                 </p>
               </div>
               <div>
-                <p className="text-[11px] tracking-[0.12em] text-[#A8C5B2] uppercase">
+                <p className="text-[11px] tracking-[0.12em] text-[var(--text-muted)] uppercase">
                   Projectiles Used / Left
                 </p>
-                <p className="font-manrope mt-1 text-base font-medium text-[#D3DED6] tabular-nums">
+                <p className="font-manrope mt-1 text-base font-medium text-[var(--text)] tabular-nums">
                   {completion.projectilesUsed} used · {completion.remainingProjectiles} left
                 </p>
               </div>
             </div>
 
             {completion.victory && (
-              <p className="mt-3 text-center text-[11px] text-[#A8C5B2] tabular-nums">
+              <p className="mt-3 text-center text-[11px] text-[var(--text-muted)] tabular-nums">
                 Gameplay Score: {completion.gameplayScore.toLocaleString()} + Completion Bonus:{' '}
                 +{completion.completionBonus.toLocaleString()} + Unused Ordnance Bonus:{' '}
                 +{completion.unusedProjectileBonus.toLocaleString()}
@@ -870,25 +883,25 @@ export function GameplayPage() {
 
             {/* Optional Calibrated Tactical Rubric Evaluation when server key is active */}
             {(assessmentLoading || assessment) && (
-              <div className="mt-4 rounded border border-[#23483A] bg-[#071510]/70 p-3.5 text-xs">
-                <p className="text-[10px] font-medium tracking-[0.16em] text-[#B9A47A] uppercase">
+              <div className="mt-4 rounded border border-[var(--panel-border)]/75 bg-[var(--bg)]/80 p-3.5 text-xs">
+                <p className="text-[10px] font-semibold tracking-[0.16em] text-[var(--accent-2-ink)] uppercase">
                   Siege Commander Tactical Rubric
                 </p>
                 {assessmentLoading ? (
-                  <p className="mt-1.5 text-[#A8C5B2]">Evaluating structural cascade telemetry...</p>
+                  <p className="mt-1.5 text-[var(--text-muted)]">Evaluating structural cascade telemetry...</p>
                 ) : (
                   assessment && (
                     <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <div>
-                        <span className="text-[#A8C5B2]">Mastery: </span>
-                        <span className="text-[#F0F3ED]">
+                        <span className="text-[var(--text-muted)]">Mastery: </span>
+                        <span className="font-medium text-[var(--text)]">
                           {assessment.tacticalMastery.rankLabel.split(':')[0]}
                         </span>
                       </div>
                       {assessment.siegeStyle && (
                         <div>
-                          <span className="text-[#A8C5B2]">Style: </span>
-                          <span className="text-[#F0F3ED]">
+                          <span className="text-[var(--text-muted)]">Style: </span>
+                          <span className="font-medium text-[var(--text)]">
                             {STYLE_LABELS[assessment.siegeStyle.choice] ??
                               assessment.siegeStyle.choice}
                           </span>
@@ -896,8 +909,8 @@ export function GameplayPage() {
                       )}
                       {assessment.recommendedFocus && (
                         <div className="sm:col-span-2">
-                          <span className="text-[#A8C5B2]">Next Focus: </span>
-                          <span className="text-[#F0F3ED]">
+                          <span className="text-[var(--text-muted)]">Next Focus: </span>
+                          <span className="font-medium text-[var(--text)]">
                             {FOCUS_LABELS[assessment.recommendedFocus.choice] ??
                               assessment.recommendedFocus.choice}
                           </span>
@@ -910,7 +923,7 @@ export function GameplayPage() {
             )}
 
             {saveMeta?.newlyUnlockedChapter && (
-              <p className="mt-4 text-center text-xs text-[#739B76]">
+              <p className="mt-4 text-center text-xs font-semibold text-[var(--accent)]">
                 Unlocked Chapter {String(saveMeta.newlyUnlockedChapter).padStart(2, '0')}
                 {saveMeta.newlyUnlockedDynasty ? ' and a new Dynasty territory.' : '.'}
               </p>
@@ -922,7 +935,7 @@ export function GameplayPage() {
                 <button
                   type="button"
                   onClick={handleNextChapter}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded bg-[#23483A] px-5 py-3 text-xs font-semibold tracking-[0.16em] text-[#F0F3ED] uppercase transition-colors hover:bg-[#2E5B4A]"
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded border border-[var(--panel-border)] bg-[var(--accent)] px-5 py-3 text-xs font-semibold tracking-[0.16em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)]"
                 >
                   <span>
                     {chapter.id === CHAPTERS.length ? 'VIEW CAMPAIGN FINALE' : 'NEXT CHAPTER'}
@@ -934,7 +947,7 @@ export function GameplayPage() {
               <button
                 type="button"
                 onClick={handleRestart}
-                className="flex-1 rounded border border-[#527563]/70 px-5 py-3 text-xs font-medium tracking-[0.16em] text-[#F0F3ED] uppercase transition-colors hover:border-[#A8C5B2] hover:bg-[#19352B]"
+                className="flex-1 rounded border border-[var(--panel-border)] bg-[var(--bg)] px-5 py-3 text-xs font-semibold tracking-[0.16em] text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
               >
                 {completion.victory ? 'REPLAY CHAPTER' : 'RETRY CHAPTER'}
               </button>
@@ -942,7 +955,7 @@ export function GameplayPage() {
               <button
                 type="button"
                 onClick={() => navigate('/campaign')}
-                className="flex-1 rounded border border-[#23483A] px-5 py-3 text-xs font-medium tracking-[0.16em] text-[#D3DED6] uppercase transition-colors hover:border-[#527563] hover:text-[#F0F3ED]"
+                className="flex-1 rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 px-5 py-3 text-xs font-medium tracking-[0.16em] text-[var(--text-muted)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
               >
                 RETURN TO CAMPAIGN
               </button>
@@ -953,36 +966,40 @@ export function GameplayPage() {
 
       {/* Cinematic DYNASTY CONQUERED Transition Screen */}
       {dynastyConqueredTransition && nextDynastyObj && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040B08] px-6 text-center">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg)] px-6 text-center">
           <div className="pointer-events-none fixed inset-0">
             <img
               src={ASSET_MANIFEST.dynasties[dynasty.id].backdrop}
               alt={ASSET_MANIFEST.dynasties[dynasty.id].alt}
               referrerPolicy="no-referrer"
-              className="h-full w-full object-cover opacity-30"
+              style={{
+                ...getBackdropImageStyle(ASSET_MANIFEST.dynasties[dynasty.id]),
+                opacity: ASSET_MANIFEST.dynasties[dynasty.id].uiOpacity ?? 0.34,
+              }}
+              className="h-full w-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#071510] via-[#071510]/75 to-[#071510]/85" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/80 to-[var(--bg)]/90" />
           </div>
 
-          <div className="relative z-10 max-w-2xl">
-            <Crown className="mx-auto h-10 w-10 text-[#B9A47A]" />
-            <p className="font-cinzel mt-4 text-xs tracking-[0.34em] text-[#B9A47A]">
+          <div className="relative z-10 max-w-2xl rounded-lg border-2 border-[var(--panel-border)] bg-[var(--panel)]/92 p-8 shadow-2xl">
+            <Crown className="mx-auto h-10 w-10 text-[var(--accent-2)]" />
+            <p className="font-cinzel mt-4 text-xs font-semibold tracking-[0.34em] text-[var(--accent-2-ink)]">
               {dynasty.numeral} COMPLETE
             </p>
-            <h2 className="font-cinzel mt-3 text-4xl font-semibold tracking-[0.08em] text-[#F0F3ED] sm:text-5xl">
+            <h2 className="font-cinzel mt-3 text-4xl font-semibold tracking-[0.08em] text-[var(--text)] sm:text-5xl">
               DYNASTY CONQUERED
             </h2>
-            <p className="mt-4 text-sm leading-relaxed text-[#D3DED6]/90">
+            <p className="mt-4 text-sm leading-relaxed text-[var(--text-muted)]">
               {dynasty.name} has fallen. Your campaign chronicle has been saved before advancing
               into the next territory.
             </p>
-            <p className="font-cinzel mt-7 text-xs tracking-[0.28em] text-[#A8C5B2]">
+            <p className="font-cinzel mt-7 text-xs font-semibold tracking-[0.28em] text-[var(--accent-2-ink)]">
               NEXT TERRITORY: {nextDynastyObj.name}
             </p>
             <button
               type="button"
               onClick={() => proceedToNextDynasty(nextDynastyObj.id)}
-              className="mt-8 inline-flex items-center gap-3 rounded border border-[#A8C5B2]/55 bg-[#23483A] px-8 py-3.5 text-xs font-semibold tracking-[0.2em] text-[#F0F3ED] uppercase transition-colors hover:border-[#F0F3ED] hover:bg-[#2E5B4A]"
+              className="mt-8 inline-flex items-center gap-3 rounded border border-[var(--panel-border)] bg-[var(--accent)] px-8 py-3.5 text-xs font-semibold tracking-[0.2em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)]"
             >
               <span>ENTER {nextDynastyObj.name}</span>
               <ArrowRight className="h-4 w-4" />

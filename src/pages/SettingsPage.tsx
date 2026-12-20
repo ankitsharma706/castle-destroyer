@@ -2,7 +2,25 @@ import { useState } from 'react';
 import { Maximize2, RotateCcw } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { TopNav } from '../components/TopNav';
-import { GraphicsQuality, useGameStore } from '../store/useGameStore';
+import { GraphicsQuality, MusicThemeId, useGameStore } from '../store/useGameStore';
+
+const MUSIC_THEMES: Array<{ id: MusicThemeId; label: string; desc: string }> = [
+  {
+    id: 'miami_sunshine',
+    label: 'Miami Sunshine Synth-Pop',
+    desc: 'Warm sunlit Juno pads, golden arpeggios, bouncy bass & retro groove (108 BPM)',
+  },
+  {
+    id: 'here_it_comes_again',
+    label: 'Here It Comes Again',
+    desc: 'Uplifting anthemic retro synth chorus, soaring lead & 4-on-the-floor pulse (118 BPM)',
+  },
+  {
+    id: 'medieval_ambient',
+    label: 'Medieval Ambience',
+    desc: 'Restrained castle wind, rain & harmonic drone',
+  },
+];
 
 export function SettingsPage() {
   const settings = useGameStore((s) => s.progress.settings);
@@ -35,34 +53,37 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#071510] text-[#F0F3ED]">
+    <div
+      style={{ backgroundImage: 'var(--bg-gradient)' }}
+      className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
+    >
       <TopNav />
 
       <main className="mx-auto max-w-3xl px-6 pt-24 pb-16">
-        <p className="font-cinzel text-xs tracking-[0.26em] text-[#B9A47A]">PREFERENCES</p>
-        <h1 className="font-manrope mt-2 text-3xl font-light text-[#F0F3ED]">Game Settings</h1>
-        <p className="mt-2 text-sm text-[#A8C5B2]">
+        <p className="font-cinzel text-xs font-semibold tracking-[0.26em] text-[var(--accent-2-ink)]">PREFERENCES</p>
+        <h1 className="font-manrope mt-2 text-3xl font-light text-[var(--text)]">Game Settings</h1>
+        <p className="mt-2 text-sm text-[var(--text-muted)]">
           Audio, graphics quality, accessibility, and local progression settings saved automatically
           to this profile.
         </p>
 
         {/* Audio Section */}
-        <section className="mt-8 space-y-5 rounded-lg border border-[#23483A] bg-[#10251E]/85 p-6">
-          <h2 className="font-cinzel text-base text-[#F0F3ED]">Audio</h2>
+        <section className="mt-8 space-y-5 rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-6 shadow-sm">
+          <h2 className="font-cinzel text-base text-[var(--text)]">Audio</h2>
 
           <div className="space-y-4 text-sm">
             <label className="flex items-center justify-between gap-4">
-              <span className="text-[#D3DED6]">Mute All Audio</span>
+              <span className="text-[var(--text)]">Mute All Audio</span>
               <input
                 type="checkbox"
                 checked={settings.muted}
                 onChange={(e) => patch({ muted: e.target.checked })}
-                className="h-4 w-4 accent-[#527563]"
+                className="h-4 w-4 accent-[var(--accent)]"
               />
             </label>
 
             <div>
-              <div className="flex justify-between text-xs text-[#A8C5B2]">
+              <div className="flex justify-between text-xs text-[var(--text-muted)]">
                 <span>Master Volume</span>
                 <span className="tabular-nums">{Math.round(settings.masterVolume * 100)}%</span>
               </div>
@@ -73,12 +94,12 @@ export function SettingsPage() {
                 step={0.05}
                 value={settings.masterVolume}
                 onChange={(e) => patch({ masterVolume: Number(e.target.value) })}
-                className="mt-1.5 w-full accent-[#B9A47A]"
+                className="mt-1.5 w-full accent-[var(--accent)]"
               />
             </div>
 
             <div>
-              <div className="flex justify-between text-xs text-[#A8C5B2]">
+              <div className="flex justify-between text-xs text-[var(--text-muted)]">
                 <span>Background Music & Ambience</span>
                 <span className="tabular-nums">{Math.round(settings.musicVolume * 100)}%</span>
               </div>
@@ -89,12 +110,12 @@ export function SettingsPage() {
                 step={0.05}
                 value={settings.musicVolume}
                 onChange={(e) => patch({ musicVolume: Number(e.target.value) })}
-                className="mt-1.5 w-full accent-[#A8C5B2]"
+                className="mt-1.5 w-full accent-[var(--accent-2)]"
               />
             </div>
 
             <div>
-              <div className="flex justify-between text-xs text-[#A8C5B2]">
+              <div className="flex justify-between text-xs text-[var(--text-muted)]">
                 <span>Sound Effects</span>
                 <span className="tabular-nums">{Math.round(settings.sfxVolume * 100)}%</span>
               </div>
@@ -105,28 +126,63 @@ export function SettingsPage() {
                 step={0.05}
                 value={settings.sfxVolume}
                 onChange={(e) => patch({ sfxVolume: Number(e.target.value) })}
-                className="mt-1.5 w-full accent-[#A8C5B2]"
+                className="mt-1.5 w-full accent-[var(--accent)]"
               />
+            </div>
+
+            <div className="border-t border-[var(--panel-border)]/65 pt-4">
+              <p className="text-xs font-semibold tracking-[0.12em] text-[var(--accent-2-ink)] uppercase">
+                Soundtrack Style
+              </p>
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {MUSIC_THEMES.map((theme) => {
+                  const active = (settings.musicTheme ?? 'miami_sunshine') === theme.id;
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() => {
+                        patch({ musicTheme: theme.id, muted: false });
+                        soundEngine.startAmbience('princess');
+                      }}
+                      className={`rounded border p-3 text-left transition-colors ${
+                        active
+                          ? 'border-[var(--panel-border)] bg-[var(--accent)] text-[var(--bg)]'
+                          : 'border-[var(--panel-border)] bg-[var(--bg)]/80 text-[var(--text)] hover:border-[var(--accent)]'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold">{theme.label}</p>
+                      <p
+                        className={`mt-1 text-[11px] leading-snug ${
+                          active ? 'text-[var(--bg)]/90' : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {theme.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </section>
 
         {/* Graphics & Motion */}
-        <section className="mt-6 space-y-5 rounded-lg border border-[#23483A] bg-[#10251E]/85 p-6">
-          <h2 className="font-cinzel text-base text-[#F0F3ED]">Display & Simulation</h2>
+        <section className="mt-6 space-y-5 rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-6 shadow-sm">
+          <h2 className="font-cinzel text-base text-[var(--text)]">Display & Simulation</h2>
 
           <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
-            <span className="text-[#D3DED6]">Graphics Quality</span>
-            <div className="flex items-center gap-1 rounded border border-[#23483A] bg-[#071510] p-1">
+            <span className="text-[var(--text)]">Graphics Quality</span>
+            <div className="flex items-center gap-1 rounded border border-[var(--panel-border)] bg-[var(--bg)] p-1">
               {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
                 <button
                   key={q}
                   type="button"
                   onClick={() => patch({ graphicsQuality: q })}
-                  className={`rounded px-3 py-1 text-xs capitalize transition-colors ${
+                  className={`rounded px-3 py-1 text-xs font-medium capitalize transition-colors ${
                     settings.graphicsQuality === q
-                      ? 'bg-[#23483A] text-[#F0F3ED]'
-                      : 'text-[#A8C5B2] hover:text-[#F0F3ED]'
+                      ? 'bg-[var(--accent)] text-[var(--bg)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   {q}
@@ -136,41 +192,41 @@ export function SettingsPage() {
           </div>
 
           <label className="flex items-center justify-between gap-4 text-sm">
-            <span className="text-[#D3DED6]">Debris & Atmospheric Particle Effects</span>
+            <span className="text-[var(--text)]">Debris & Atmospheric Particle Effects</span>
             <input
               type="checkbox"
               checked={settings.particleEffects}
               onChange={(e) => patch({ particleEffects: e.target.checked })}
-              className="h-4 w-4 accent-[#527563]"
+              className="h-4 w-4 accent-[var(--accent)]"
             />
           </label>
 
           <label className="flex items-center justify-between gap-4 text-sm">
-            <span className="text-[#D3DED6]">Impact Camera Shake</span>
+            <span className="text-[var(--text)]">Impact Camera Shake</span>
             <input
               type="checkbox"
               checked={settings.cameraShake}
               onChange={(e) => patch({ cameraShake: e.target.checked })}
-              className="h-4 w-4 accent-[#527563]"
+              className="h-4 w-4 accent-[var(--accent)]"
             />
           </label>
 
           <label className="flex items-center justify-between gap-4 text-sm">
-            <span className="text-[#D3DED6]">Reduced Motion</span>
+            <span className="text-[var(--text)]">Reduced Motion</span>
             <input
               type="checkbox"
               checked={settings.reducedMotion}
               onChange={(e) => patch({ reducedMotion: e.target.checked })}
-              className="h-4 w-4 accent-[#527563]"
+              className="h-4 w-4 accent-[var(--accent)]"
             />
           </label>
 
-          <div className="flex items-center justify-between border-t border-[#23483A] pt-4 text-sm">
-            <span className="text-[#D3DED6]">Display Mode</span>
+          <div className="flex items-center justify-between border-t border-[var(--panel-border)]/65 pt-4 text-sm">
+            <span className="text-[var(--text)]">Display Mode</span>
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="inline-flex items-center gap-2 rounded border border-[#527563]/70 px-4 py-1.5 text-xs text-[#F0F3ED] transition-colors hover:border-[#A8C5B2]"
+              className="inline-flex items-center gap-2 rounded border border-[var(--panel-border)] bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--bg)] transition-colors hover:bg-[var(--accent-hover)]"
             >
               <Maximize2 className="h-3.5 w-3.5" />
               <span>Toggle Fullscreen</span>
@@ -179,8 +235,8 @@ export function SettingsPage() {
         </section>
 
         {/* Keyboard Controls Reference */}
-        <section className="mt-6 rounded-lg border border-[#23483A] bg-[#10251E]/85 p-6">
-          <h2 className="font-cinzel text-base text-[#F0F3ED]">Keyboard Controls</h2>
+        <section className="mt-6 rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-6 shadow-sm">
+          <h2 className="font-cinzel text-base text-[var(--text)]">Keyboard Controls</h2>
           <div className="mt-4 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
             {[
               ['Up / Down (or W / S)', 'Adjust Launch Angle'],
@@ -192,19 +248,19 @@ export function SettingsPage() {
             ].map(([key, action]) => (
               <div
                 key={key}
-                className="flex items-center justify-between rounded border border-[#23483A]/70 bg-[#071510]/60 px-3 py-2"
+                className="flex items-center justify-between rounded border border-[var(--panel-border)]/70 bg-[var(--bg)]/80 px-3 py-2"
               >
-                <span className="font-medium text-[#F0F3ED]">{key}</span>
-                <span className="text-[#A8C5B2]">{action}</span>
+                <span className="font-semibold text-[var(--text)]">{key}</span>
+                <span className="text-[var(--text-muted)]">{action}</span>
               </div>
             ))}
           </div>
         </section>
 
         {/* Confirmed Progress Reset */}
-        <section className="mt-6 rounded-lg border border-[#23483A] bg-[#10251E]/85 p-6">
-          <h2 className="font-cinzel text-base text-[#F0F3ED]">Campaign Reset</h2>
-          <p className="mt-1.5 text-xs text-[#A8C5B2]">
+        <section className="mt-6 rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-6 shadow-sm">
+          <h2 className="font-cinzel text-base text-[var(--text)]">Campaign Reset</h2>
+          <p className="mt-1.5 text-xs text-[var(--text-muted)]">
             Resetting clears completed chapters, stars, and best scores for the active profile only
             and locks Chapters 02–12.
           </p>
@@ -216,7 +272,7 @@ export function SettingsPage() {
                 setConfirmReset(true);
                 setResetDone(false);
               }}
-              className="mt-4 inline-flex items-center gap-2 rounded border border-[#B9A47A]/60 px-4 py-2 text-xs text-[#F0F3ED] transition-colors hover:bg-[#23483A]"
+              className="mt-4 inline-flex items-center gap-2 rounded border border-[var(--panel-border)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset Campaign Progress</span>
@@ -226,14 +282,14 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={handleConfirmReset}
-                className="rounded bg-[#6E2C23] px-4 py-2 text-xs font-semibold text-[#F0F3ED] transition-colors hover:bg-[#82352A]"
+                className="rounded border border-[var(--panel-border)] bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--bg)] transition-colors hover:bg-[var(--accent-hover)]"
               >
                 Confirm Permanent Reset
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
-                className="rounded border border-[#527563] px-4 py-2 text-xs text-[#D3DED6]"
+                className="rounded border border-[var(--panel-border)] bg-[var(--bg)] px-4 py-2 text-xs font-medium text-[var(--text)]"
               >
                 Cancel
               </button>
@@ -241,7 +297,7 @@ export function SettingsPage() {
           )}
 
           {resetDone && (
-            <p className="mt-3 text-xs text-[#A8C5B2]">
+            <p className="mt-3 text-xs font-medium text-[var(--accent)]">
               Active profile progression has been reset to Chapter 01.
             </p>
           )}

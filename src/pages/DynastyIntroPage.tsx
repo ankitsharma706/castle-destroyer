@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowRight, SkipForward } from 'lucide-react';
-import { ASSET_MANIFEST } from '../assets/manifest';
+import { ASSET_MANIFEST, getBackdropImageStyle } from '../assets/manifest';
 import { soundEngine } from '../audio/soundEngine';
 import { getDynastyById } from '../data/campaign';
-import { useGameStore } from '../store/useGameStore';
+import { isChapterUnlocked, isDynastyUnlocked, useGameStore } from '../store/useGameStore';
 
 /**
  * Full-screen cinematic 6-stage Dynasty Introduction sequence:
@@ -22,20 +22,22 @@ export function DynastyIntroPage() {
   const [stage, setStage] = useState(0);
   const [galleryIndex, setGalleryIndex] = useState(0);
   const gallery = ASSET_MANIFEST.dynasties[dynasty.id].gallery;
+  const dynastyUnlocked = isDynastyUnlocked(progress, dynasty.id);
 
   useEffect(() => {
     setGalleryIndex(0);
   }, [dynasty.id]);
 
   useEffect(() => {
-    if (progress.settings.reducedMotion || gallery.length <= 1) return;
+    if (!dynastyUnlocked || progress.settings.reducedMotion || gallery.length <= 1) return;
     const cycle = window.setInterval(() => {
       setGalleryIndex((idx) => (idx + 1) % gallery.length);
     }, 3600);
     return () => window.clearInterval(cycle);
-  }, [gallery.length, progress.settings.reducedMotion]);
+  }, [dynastyUnlocked, gallery.length, progress.settings.reducedMotion]);
 
   useEffect(() => {
+    if (!dynastyUnlocked) return;
     soundEngine.syncSettings(progress.settings);
     soundEngine.startAmbience(dynasty.audioProfile);
 
@@ -57,10 +59,14 @@ export function DynastyIntroPage() {
     };
   }, [dynasty.audioProfile, progress.settings]);
 
+  if (!dynastyUnlocked) {
+    return <Navigate to="/campaign" replace />;
+  }
+
   const handleEnter = () => {
     markDynastyIntroSeen(dynasty.id);
     const firstChapterId = dynasty.chapterIds[0];
-    if (progress.unlockedChapters.includes(firstChapterId)) {
+    if (isChapterUnlocked(progress, firstChapterId)) {
       navigate(`/chapter/${firstChapterId}/briefing`);
     } else {
       navigate('/campaign');
@@ -73,7 +79,10 @@ export function DynastyIntroPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[#040B08] text-[#F0F3ED]">
+    <div
+      style={{ backgroundImage: 'var(--bg-gradient)' }}
+      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[var(--bg)] text-[var(--text)]"
+    >
       {/* Stage 1->2: Reveal dynasty environment with slow Ken Burns drift & gallery cycle */}
       <motion.div
         initial={{ opacity: 0, scale: 1.09 }}
@@ -87,22 +96,21 @@ export function DynastyIntroPage() {
             src={item.src}
             alt={item.alt}
             referrerPolicy="no-referrer"
-            style={{
-              objectPosition: `50% ${Math.round((item.cropY ?? 0.5) * 100)}%`,
-            }}
+            style={getBackdropImageStyle(item)}
             className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ${
               idx === galleryIndex ? 'opacity-100' : 'opacity-0'
             }`}
           />
         ))}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#071510]/94 via-[#071510]/58 to-[#071510]/72" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)]/95 via-[var(--bg)]/78 to-[var(--bg)]/88" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(248,240,220,0.45)_0%,rgba(243,233,210,0.72)_100%)]" />
       </motion.div>
 
       {/* Top-right Skip button */}
       <button
         type="button"
         onClick={handleSkip}
-        className="fixed top-6 right-6 z-30 inline-flex items-center gap-2 rounded border border-[#527563]/60 bg-[#071510]/75 px-4 py-2 text-xs tracking-[0.16em] text-[#D3DED6] uppercase transition-colors hover:border-[#A8C5B2] hover:text-[#F0F3ED]"
+        className="fixed top-6 right-6 z-30 inline-flex items-center gap-2 rounded border border-[var(--panel-border)] bg-[var(--panel)]/92 px-4 py-2 text-xs font-semibold tracking-[0.16em] text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
       >
         <span>Skip</span>
         <SkipForward className="h-3.5 w-3.5" />
@@ -110,12 +118,14 @@ export function DynastyIntroPage() {
 
       {/* Bottom Dynasty · Castle Backdrop Label & Selector */}
       {gallery.length > 0 && (
-        <div className="fixed bottom-6 left-6 z-30 flex items-center gap-3 rounded border border-[#23483A]/80 bg-[#071510]/78 px-3.5 py-2 text-xs">
+        <div className="fixed bottom-6 left-6 z-30 flex items-center gap-3 rounded border border-[var(--panel-border)] bg-[var(--panel)]/95 px-3.5 py-2 text-xs shadow-sm">
           <div>
-            <p className="font-cinzel text-[10px] tracking-[0.18em] text-[#B9A47A]">
+            <p className="font-cinzel text-[10px] font-semibold tracking-[0.18em] text-[var(--accent-2-ink)]">
               {gallery[galleryIndex]?.dynastyName}
             </p>
-            <p className="text-[11px] text-[#F0F3ED]">{gallery[galleryIndex]?.castleName}</p>
+            <p className="text-[11px] font-medium text-[var(--text)]">
+              {gallery[galleryIndex]?.castleName}
+            </p>
           </div>
           {gallery.length > 1 && (
             <div className="flex items-center gap-1.5 pl-2">
@@ -126,7 +136,9 @@ export function DynastyIntroPage() {
                   aria-label={`View ${item.castleName}`}
                   onClick={() => setGalleryIndex(idx)}
                   className={`h-2 rounded-full transition-all ${
-                    idx === galleryIndex ? 'w-5 bg-[#B9A47A]' : 'w-2 bg-[#527563] hover:bg-[#A8C5B2]'
+                    idx === galleryIndex
+                      ? 'w-5 bg-[var(--accent)]'
+                      : 'w-2 bg-[var(--panel-border)]/55 hover:bg-[var(--accent)]'
                   }`}
                 />
               ))}
@@ -144,13 +156,13 @@ export function DynastyIntroPage() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
             >
-              <p className="text-xs tracking-[0.38em] text-[#A8C5B2] uppercase">
+              <p className="text-xs font-semibold tracking-[0.38em] text-[var(--text-muted)] uppercase">
                 YOU ARE ENTERING
               </p>
-              <h1 className="font-cinzel mt-4 text-4xl font-semibold tracking-[0.08em] text-[#F0F3ED] sm:text-6xl">
+              <h1 className="font-cinzel mt-4 text-4xl font-semibold tracking-[0.08em] text-[var(--text)] sm:text-6xl">
                 {dynasty.name}
               </h1>
-              <p className="font-cinzel mt-3 text-lg tracking-[0.14em] text-[#B9A47A] sm:text-xl">
+              <p className="font-cinzel mt-3 text-lg font-medium tracking-[0.14em] text-[var(--accent)] sm:text-xl">
                 {dynasty.epithet}
               </p>
             </motion.div>
@@ -162,7 +174,7 @@ export function DynastyIntroPage() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.95 }}
-            className="mx-auto mt-7 max-w-xl text-sm leading-relaxed text-[#D3DED6]/90 sm:text-base"
+            className="mx-auto mt-7 max-w-xl text-sm leading-relaxed font-medium text-[var(--text)] sm:text-base"
           >
             {dynasty.narrative}
           </motion.p>
@@ -173,11 +185,11 @@ export function DynastyIntroPage() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.8 }}
-            className="mt-8 flex items-center justify-center gap-4 text-xs tracking-[0.28em] text-[#A8C5B2] uppercase"
+            className="mt-8 flex items-center justify-center gap-4 text-xs font-semibold tracking-[0.28em] text-[var(--accent-2-ink)] uppercase"
           >
-            <span className="h-px w-10 bg-[#527563]" />
+            <span className="h-px w-10 bg-[var(--panel-border)]" />
             <span>{dynasty.chapterRangeLabel}</span>
-            <span className="h-px w-10 bg-[#527563]" />
+            <span className="h-px w-10 bg-[var(--panel-border)]" />
           </motion.div>
         )}
 
@@ -191,7 +203,7 @@ export function DynastyIntroPage() {
             <button
               type="button"
               onClick={handleEnter}
-              className="group inline-flex items-center gap-3 rounded border border-[#A8C5B2]/55 bg-[#23483A] px-8 py-3.5 text-xs font-semibold tracking-[0.2em] text-[#F0F3ED] uppercase transition-colors hover:border-[#F0F3ED] hover:bg-[#2E5B4A]"
+              className="group inline-flex items-center gap-3 rounded border border-[var(--panel-border)] bg-[var(--accent)] px-8 py-3.5 text-xs font-semibold tracking-[0.2em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)]"
             >
               <span>ENTER DYNASTY</span>
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />

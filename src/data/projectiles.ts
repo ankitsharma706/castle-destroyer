@@ -44,10 +44,10 @@ export const PROJECTILES: Record<ProjectileId, ProjectileSpec> = {
     physicalProfile:
       'Balanced quarried granite sphere with predictable parabolic trajectory and steady momentum transfer.',
     specialAbility: null,
-    colorPrimary: '#949C96',
-    colorRim: '#D3DED6',
-    trailColor: 'rgba(211, 222, 214, 0.55)',
-    accentHex: '#A8C5B2',
+    colorPrimary: '#6D655C',
+    colorRim: '#2B1D14',
+    trailColor: 'rgba(107, 84, 64, 0.52)',
+    accentHex: '#6B5440',
   },
   heavy_iron: {
     id: 'heavy_iron',
@@ -66,9 +66,9 @@ export const PROJECTILES: Record<ProjectileId, ProjectileSpec> = {
       'High-density forged iron shot. Slightly slower initial launch due to greater inertia, delivering deep crushing impact energy.',
     specialAbility: null,
     colorPrimary: '#3A4348',
-    colorRim: '#8C9BA3',
-    trailColor: 'rgba(140, 155, 163, 0.6)',
-    accentHex: '#8C9BA3',
+    colorRim: '#6B5440',
+    trailColor: 'rgba(43, 29, 20, 0.55)',
+    accentHex: '#2B1D14',
   },
   reinforced_stone: {
     id: 'reinforced_stone',
@@ -86,10 +86,10 @@ export const PROJECTILES: Record<ProjectileId, ProjectileSpec> = {
     physicalProfile:
       'Iron-banded siege boulder engineered for sustained momentum through heavy stone masonry piers.',
     specialAbility: null,
-    colorPrimary: '#5D6660',
-    colorRim: '#B9A47A',
-    trailColor: 'rgba(185, 164, 122, 0.6)',
-    accentHex: '#B9A47A',
+    colorPrimary: '#5D5146',
+    colorRim: '#C8923A',
+    trailColor: 'rgba(200, 146, 58, 0.68)',
+    accentHex: '#C8923A',
   },
   elastic_sphere: {
     id: 'elastic_sphere',
@@ -107,10 +107,10 @@ export const PROJECTILES: Record<ProjectileId, ProjectileSpec> = {
     physicalProfile:
       'High-restitution composite sphere (e = 0.86) that rebounds cleanly across double-layer walls and narrow courtyards.',
     specialAbility: null,
-    colorPrimary: '#4A7B68',
-    colorRim: '#A8C5B2',
-    trailColor: 'rgba(168, 197, 178, 0.68)',
-    accentHex: '#7BC4A4',
+    colorPrimary: '#B3282D',
+    colorRim: '#C8923A',
+    trailColor: 'rgba(179, 40, 45, 0.65)',
+    accentHex: '#B3282D',
   },
   fire_orb: {
     id: 'fire_orb',
@@ -151,10 +151,10 @@ export const PROJECTILES: Record<ProjectileId, ProjectileSpec> = {
       'Dense crystalline canister with steady aerodynamic flight stability in strong coastal winds.',
     specialAbility:
       'Fictional Siege Effect: Releases a brittle shockwave that temporarily weakens masonry & obsidian resistance across a wide radius.',
-    colorPrimary: '#477688',
-    colorRim: '#B5DCE8',
-    trailColor: 'rgba(165, 214, 232, 0.72)',
-    accentHex: '#8EC6DA',
+    colorPrimary: '#2D5D7B',
+    colorRim: '#7AB3D4',
+    trailColor: 'rgba(45, 93, 123, 0.65)',
+    accentHex: '#2D5D7B',
   },
 };
 
