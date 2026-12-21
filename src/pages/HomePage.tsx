@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Volume2, VolumeX, Settings, ArrowRight } from 'lucide-react';
@@ -6,6 +6,7 @@ import { ASSET_MANIFEST, getBackdropImageStyle } from '../assets/manifest';
 import { soundEngine } from '../audio/soundEngine';
 import { TopNav } from '../components/TopNav';
 import { getTotalStars, isChapterUnlocked, useGameStore } from '../store/useGameStore';
+import { useEffectiveReducedMotion } from '../utils/useReducedMotion';
 
 const AMBIENT_PARTICLES = Array.from({ length: 18 }, (_, i) => ({
   id: i,
@@ -20,7 +21,10 @@ export function HomePage() {
   const navigate = useNavigate();
   const progress = useGameStore((s) => s.progress);
   const updateSettings = useGameStore((s) => s.updateSettings);
-  const [parallax, setParallax] = useState({ x: 0, y: 0 });
+  const reducedMotion = useEffectiveReducedMotion();
+  const heroImgRef = useRef<HTMLImageElement | null>(null);
+  const parallaxTargetRef = useRef({ x: 0, y: 0 });
+  const parallaxRafRef = useRef<number | null>(null);
   const [imgError, setImgError] = useState(false);
 
   const isReturningPlayer = progress.completedChapters.length > 0 || progress.attemptHistory.length > 0;
@@ -30,11 +34,30 @@ export function HomePage() {
     soundEngine.syncSettings(progress.settings);
   }, [progress.settings]);
 
+  useEffect(() => {
+    if (reducedMotion && heroImgRef.current) {
+      heroImgRef.current.style.transform = 'scale(1.06) translate3d(0px, 0px, 0)';
+    }
+    return () => {
+      if (parallaxRafRef.current !== null) {
+        cancelAnimationFrame(parallaxRafRef.current);
+      }
+    };
+  }, [reducedMotion]);
+
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (progress.settings.reducedMotion) return;
+    if (reducedMotion) return;
     const nx = (e.clientX / window.innerWidth - 0.5) * 2;
     const ny = (e.clientY / window.innerHeight - 0.5) * 2;
-    setParallax({ x: nx * -10, y: ny * -6 });
+    parallaxTargetRef.current = { x: nx * -10, y: ny * -6 };
+    if (parallaxRafRef.current !== null) return;
+    parallaxRafRef.current = requestAnimationFrame(() => {
+      parallaxRafRef.current = null;
+      if (heroImgRef.current) {
+        const { x, y } = parallaxTargetRef.current;
+        heroImgRef.current.style.transform = `scale(1.06) translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
+      }
+    });
   };
 
   const handleEnterDynasty = () => {
@@ -75,14 +98,15 @@ export function HomePage() {
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {!imgError ? (
           <img
+            ref={heroImgRef}
             src={ASSET_MANIFEST.homepage.heroBackdrop}
             alt={ASSET_MANIFEST.homepage.heroAlt}
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
             style={{
               ...getBackdropImageStyle(ASSET_MANIFEST.homepage),
-              transform: `scale(1.06) translate3d(${parallax.x}px, ${parallax.y}px, 0)`,
-              transition: 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
+              transform: 'scale(1.06) translate3d(0px, 0px, 0)',
+              transition: reducedMotion ? 'none' : 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
               opacity: ASSET_MANIFEST.homepage.uiOpacity,
             }}
             className="h-full w-full object-cover"
@@ -97,7 +121,7 @@ export function HomePage() {
 
         {/* Subtle drifting atmospheric golden motes */}
         {progress.settings.particleEffects &&
-          !progress.settings.reducedMotion &&
+          !reducedMotion &&
           AMBIENT_PARTICLES.map((p) => (
             <span
               key={p.id}
@@ -115,7 +139,11 @@ export function HomePage() {
       </div>
 
       {/* Main editorial hero composition */}
-      <main className="relative z-10 mx-auto flex w-full max-w-[1280px] flex-1 flex-col justify-center px-6 pt-28 pb-12 lg:px-10">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="relative z-10 mx-auto flex w-full max-w-[1280px] flex-1 flex-col justify-center px-6 pt-28 pb-12 lg:px-10 focus:outline-none"
+      >
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
@@ -228,7 +256,8 @@ export function HomePage() {
             <button
               type="button"
               onClick={toggleAudio}
-              aria-label={progress.settings.muted ? 'Unmute Ambient Audio' : 'Mute Ambient Audio'}
+              aria-pressed={!progress.settings.muted}
+              aria-label={progress.settings.muted ? 'Unmute Game Audio' : 'Mute Game Audio'}
               className="inline-flex items-center gap-2 rounded border border-[var(--panel-border)] bg-[var(--bg)]/85 px-3 py-1.5 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
             >
               {progress.settings.muted ? (
@@ -236,7 +265,7 @@ export function HomePage() {
               ) : (
                 <Volume2 className="h-3.5 w-3.5 text-[var(--accent-2)]" />
               )}
-              <span>{progress.settings.muted ? 'Sound Off' : 'Ambient Audio'}</span>
+              <span>{progress.settings.muted ? 'Sound Off' : 'Sound On'}</span>
             </button>
 
             <Link

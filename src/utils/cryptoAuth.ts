@@ -1,6 +1,7 @@
 /**
  * Local Demonstration Authentication & Salted PBKDF2 Password Verification
- * Uses the browser Web Crypto API (SHA-256, 100,000 iterations, 16-byte random salt).
+ * Uses the browser Web Crypto API (SHA-256, 600,000 iterations, 16-byte random salt).
+ * Legacy 100,000-iteration accounts are seamlessly upgraded on successful sign-in.
  * Plaintext passwords are never stored in LocalStorage.
  */
 
@@ -10,6 +11,8 @@ export interface LocalAccountRecord {
   email: string;
   saltHex: string;
   hashHex: string;
+  iterations?: number;
+  hashVersion?: number;
   createdAt: string;
 }
 
@@ -26,7 +29,27 @@ const ACCOUNTS_KEY = 'cd_dynasties_accounts_v1';
 const SESSION_KEY = 'cd_dynasties_session_v1';
 const SESSION_TEMP_KEY = 'cd_dynasties_temp_session_v1';
 
-const PBKDF2_ITERATIONS = 100_000;
+export const LEGACY_PBKDF2_ITERATIONS = 100_000;
+export const PBKDF2_ITERATIONS = 600_000;
+const CURRENT_HASH_VERSION = 2;
+
+let inProcessAccountQueue: Promise<unknown> = Promise.resolve();
+
+async function withAccountWriteLock<T>(task: () => Promise<T>): Promise<T> {
+  const runSerialized = (): Promise<T> => {
+    const next = inProcessAccountQueue.then(task, task);
+    inProcessAccountQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+
+  if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+    return navigator.locks.request('cd_dynasties_accounts_write_lock', async () => runSerialized());
+  }
+  return runSerialized();
+}
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes)
@@ -54,7 +77,11 @@ function timingSafeEqual(a: string, b: string): boolean {
 export async function derivePasswordHash(
   password: string,
   saltBytes?: Uint8Array,
-): Promise<{ saltHex: string; hashHex: string }> {
+  iterations = PBKDF2_ITERATIONS,
+): Promise<{ saltHex: string; hashHex: string; iterations: number }> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('Secure cryptographic storage (Web Crypto API) is unavailable in this browser context.');
+  }
   const salt = saltBytes ?? crypto.getRandomValues(new Uint8Array(16));
   const encoder = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
@@ -72,7 +99,7 @@ export async function derivePasswordHash(
     {
       name: 'PBKDF2',
       salt: saltBuffer,
-      iterations: PBKDF2_ITERATIONS,
+      iterations,
       hash: 'SHA-256',
     },
     keyMaterial,
@@ -82,6 +109,7 @@ export async function derivePasswordHash(
   return {
     saltHex: bytesToHex(salt),
     hashHex: bytesToHex(new Uint8Array(derivedBits)),
+    iterations,
   };
 }
 
@@ -144,37 +172,79 @@ export async function registerLocalAccount(
 ): Promise<{ ok: true; session: LocalSession } | { ok: false; error: string }> {
   const trimmedUser = username.trim();
   const normalizedEmail = email.trim().toLowerCase();
-  const accounts = loadLocalAccounts();
 
-  if (accounts.some((a) => a.email.toLowerCase() === normalizedEmail)) {
-    return { ok: false, error: 'An account with this email already exists on this device.' };
+  let derived: { saltHex: string; hashHex: string; iterations: number };
+  try {
+    derived = await derivePasswordHash(password, undefined, PBKDF2_ITERATIONS);
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to derive a secure password hash in this browser.',
+    };
   }
-  if (accounts.some((a) => a.username.toLowerCase() === trimmedUser.toLowerCase())) {
-    return { ok: false, error: 'This username is already taken on this device.' };
-  }
 
-  const { saltHex, hashHex } = await derivePasswordHash(password);
-  const newAccount: LocalAccountRecord = {
-    id: `usr_${crypto.randomUUID().slice(0, 12)}`,
-    username: trimmedUser,
-    email: normalizedEmail,
-    saltHex,
-    hashHex,
-    createdAt: new Date().toISOString(),
-  };
+  return withAccountWriteLock(async () => {
+    const latestAccounts = loadLocalAccounts();
+    if (latestAccounts.some((a) => a.email.toLowerCase() === normalizedEmail)) {
+      return { ok: false, error: 'An account with this email already exists on this device.' };
+    }
+    if (latestAccounts.some((a) => a.username.toLowerCase() === trimmedUser.toLowerCase())) {
+      return { ok: false, error: 'This username is already taken on this device.' };
+    }
 
-  saveLocalAccounts([...accounts, newAccount]);
+    const accountId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `usr_${crypto.randomUUID().slice(0, 12)}`
+        : `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
-  const session: LocalSession = {
-    accountId: newAccount.id,
-    username: newAccount.username,
-    email: newAccount.email,
-    isGuest: false,
-    rememberMe,
-    signedInAt: new Date().toISOString(),
-  };
-  persistSession(session);
-  return { ok: true, session };
+    const newAccount: LocalAccountRecord = {
+      id: accountId,
+      username: trimmedUser,
+      email: normalizedEmail,
+      saltHex: derived.saltHex,
+      hashHex: derived.hashHex,
+      iterations: derived.iterations,
+      hashVersion: CURRENT_HASH_VERSION,
+      createdAt: new Date().toISOString(),
+    };
+
+    const session: LocalSession = {
+      accountId: newAccount.id,
+      username: newAccount.username,
+      email: newAccount.email,
+      isGuest: false,
+      rememberMe,
+      signedInAt: new Date().toISOString(),
+    };
+
+    try {
+      saveLocalAccounts([...latestAccounts, newAccount]);
+    } catch {
+      return {
+        ok: false,
+        error: 'Unable to store your local account. Browser storage may be full or disabled.',
+      };
+    }
+
+    try {
+      persistSession(session);
+    } catch {
+      try {
+        saveLocalAccounts(latestAccounts);
+      } catch {
+        // Ignore rollback failure if storage is completely unwritable.
+      }
+      return {
+        ok: false,
+        error: 'Unable to persist your active session in browser storage.',
+      };
+    }
+
+    return { ok: true, session };
+  });
 }
 
 export async function authenticateLocalAccount(
@@ -195,9 +265,50 @@ export async function authenticateLocalAccount(
     return { ok: false, error: 'No local account found matching those credentials.' };
   }
 
-  const derived = await derivePasswordHash(password, hexToBytes(match.saltHex));
+  const accountIterations =
+    typeof match.iterations === 'number' && match.iterations >= 10_000
+      ? match.iterations
+      : LEGACY_PBKDF2_ITERATIONS;
+
+  let derived: { saltHex: string; hashHex: string; iterations: number };
+  try {
+    derived = await derivePasswordHash(password, hexToBytes(match.saltHex), accountIterations);
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to verify credentials because browser Web Crypto API is unavailable.',
+    };
+  }
+
   if (!timingSafeEqual(derived.hashHex, match.hashHex)) {
     return { ok: false, error: 'Incorrect password. Please try again.' };
+  }
+
+  // Transparently upgrade legacy 100k-iteration accounts to 600k iterations on login.
+  if (accountIterations < PBKDF2_ITERATIONS) {
+    try {
+      const upgraded = await derivePasswordHash(password, undefined, PBKDF2_ITERATIONS);
+      await withAccountWriteLock(async () => {
+        const latest = loadLocalAccounts();
+        const nextAccounts = latest.map((acct) =>
+          acct.id === match.id
+            ? {
+                ...acct,
+                saltHex: upgraded.saltHex,
+                hashHex: upgraded.hashHex,
+                iterations: upgraded.iterations,
+                hashVersion: CURRENT_HASH_VERSION,
+              }
+            : acct,
+        );
+        saveLocalAccounts(nextAccounts);
+      });
+    } catch {
+      // Do not fail sign-in if seamless rehash upgrade cannot persist.
+    }
   }
 
   const session: LocalSession = {
@@ -208,7 +319,16 @@ export async function authenticateLocalAccount(
     rememberMe,
     signedInAt: new Date().toISOString(),
   };
-  persistSession(session);
+
+  try {
+    persistSession(session);
+  } catch {
+    return {
+      ok: false,
+      error: 'Password verified, but your browser blocked saving the active session.',
+    };
+  }
+
   return { ok: true, session };
 }
 
@@ -221,7 +341,11 @@ export function createGuestSession(): LocalSession {
     rememberMe: true,
     signedInAt: new Date().toISOString(),
   };
-  persistSession(session);
+  try {
+    persistSession(session);
+  } catch {
+    // Allow guest play in memory even when browser storage is restricted.
+  }
   return session;
 }
 
@@ -255,6 +379,10 @@ export function restoreSession(): LocalSession | null {
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(SESSION_KEY);
-  sessionStorage.removeItem(SESSION_TEMP_KEY);
+  try {
+    localStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(SESSION_TEMP_KEY);
+  } catch {
+    // Ignore storage removal errors in restricted environments.
+  }
 }

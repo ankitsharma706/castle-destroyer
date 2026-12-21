@@ -507,9 +507,9 @@ export class SiegeEngine {
           const mat = MATERIALS[comp.material];
           if (mat.flammable) {
             comp.burningUntil = now + 4200;
-            this.damageDirectly(block, comp, 260 * falloff, true, now);
+            this.damageDirectly(block, comp, 260 * falloff, false, now);
           } else {
-            this.damageDirectly(block, comp, 195 * falloff, true, now);
+            this.damageDirectly(block, comp, 195 * falloff, false, now);
           }
           const angle = Math.atan2(block.position.y - y, block.position.x - x);
           Matter.Body.applyForce(block, block.position, {
@@ -533,7 +533,7 @@ export class SiegeEngine {
           const mat = MATERIALS[comp.material];
           comp.frostedUntil = now + 14000;
           const burstDmg = mat.cryoVulnerable ? 640 * falloff : 280 * falloff;
-          this.damageDirectly(block, comp, burstDmg, true, now);
+          this.damageDirectly(block, comp, burstDmg, false, now);
         }
       }
     }
@@ -813,6 +813,7 @@ export class SiegeEngine {
       requiredScore: this.chapter.requiredScore,
       requiredDestructionPercent: this.chapter.requiredDestructionPercent,
       advancedScoreTarget: this.chapter.advancedScoreTarget,
+      starThresholds: this.chapter.starThresholds,
       specialObjectives: this.chapter.specialObjectives,
       gameplayScore: this.scoreManager.getGameplayScore(),
       metrics,
@@ -870,7 +871,7 @@ export class SiegeEngine {
       wallsDestroyed: metrics.wallsDestroyed,
       towersDestroyed: metrics.towersDestroyed,
       gatesDestroyed: metrics.gatesDestroyed,
-      completionSeconds: Math.max(1, (performance.now() - this.startedAtMs) / 1000),
+      completionSeconds: Math.max(1, this.elapsedSeconds),
       objectives: evaluation.objectives,
       incompleteReasons: evaluation.incompleteReasons,
       materialsDestroyed: { ...this.materialsDestroyed },
@@ -1015,11 +1016,13 @@ export class SiegeEngine {
       this.lastTimestamp = now;
       const clampedDt = Math.min(rawDt, 0.05);
 
-      if (!this.paused) {
+      if (!this.paused && !this.finished) {
         this.stepSimulation(clampedDt, now);
       }
       this.render(now);
-      this.rafId = requestAnimationFrame(tick);
+      if (!this.finished && !this.destroyed) {
+        this.rafId = requestAnimationFrame(tick);
+      }
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -1076,16 +1079,23 @@ export class SiegeEngine {
     }
 
     // Update burning blocks & out-of-bounds structural components
+    let hasActiveBurn = false;
     for (const block of this.castleBodies) {
       const comp = this.componentMap.get(block.id);
       if (!comp || comp.destroyed) continue;
       if (comp.burningUntil > now) {
-        this.damageDirectly(block, comp, dt * 42, true, now);
-        if (Math.random() < 0.25) {
+        hasActiveBurn = true;
+        this.lastDamageTimeMs = now;
+        this.damageDirectly(block, comp, dt * 42, false, now);
+        if (!comp.destroyed && Math.random() < 0.25) {
           this.spawnBurst(block.position.x, block.position.y - 6, '#DF8B4D', 1, 'spark');
         }
       }
-      if (block.position.y > WORLD_HEIGHT + 90 || block.position.x > WORLD_WIDTH + 160) {
+      if (
+        block.position.y > WORLD_HEIGHT + 90 ||
+        block.position.x > WORLD_WIDTH + 160 ||
+        block.position.x < -160
+      ) {
         this.destroyBlock(block, comp, true);
       }
     }
@@ -1147,21 +1157,25 @@ export class SiegeEngine {
       if (m.y < -15) m.y = GROUND_Y - 10;
     }
 
-    // Evaluate completion/failure only after projectiles and structures settle
+    // Evaluate completion/failure only after projectiles, burns, and structures settle
     if (!this.finished && this.projectilesUsed > 0) {
       const { metrics, evaluation, totalRemaining } = this.evaluateProgress();
+      const kineticQuiet = this.isSceneSettled();
 
-      if (evaluation.allMandatoryMet && metrics.destructionPercent >= 98) {
+      if (evaluation.allMandatoryMet && metrics.destructionPercent >= 98 && kineticQuiet && !hasActiveBurn) {
         this.settleTimerSec += dt;
         if (this.settleTimerSec >= 1.2) {
           this.finalizeChapter();
         }
       } else if (totalRemaining === 0) {
-        const kineticQuiet = this.isSceneSettled();
         const timeSinceShot = (now - this.lastShotTimeMs) / 1000;
         const timeSinceDamage = (now - this.lastDamageTimeMs) / 1000;
 
-        if ((kineticQuiet && timeSinceShot > 1.8 && timeSinceDamage > 1.1) || timeSinceShot > 8.5) {
+        if (
+          (kineticQuiet && !hasActiveBurn && timeSinceShot > 1.8 && timeSinceDamage > 1.1) ||
+          (!hasActiveBurn && timeSinceShot > 8.5) ||
+          timeSinceShot > 12.5
+        ) {
           this.settleTimerSec += dt;
           if (this.settleTimerSec >= 0.9) {
             this.finalizeChapter();
@@ -1169,6 +1183,8 @@ export class SiegeEngine {
         } else {
           this.settleTimerSec = 0;
         }
+      } else {
+        this.settleTimerSec = 0;
       }
     }
 

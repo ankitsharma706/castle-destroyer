@@ -19,17 +19,21 @@ type CameraPreset = 'iso' | 'front' | 'aerial';
 const _camTarget = new THREE.Vector3();
 const _camGoal = new THREE.Vector3();
 
-function detectSoftwareWebGL(): boolean {
+function probeWebGLSupport(): { available: boolean; isSoftware: boolean } {
   try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
+    const testCanvas = document.createElement('canvas');
+    const gl = testCanvas.getContext('webgl2') || testCanvas.getContext('webgl');
+    if (!gl) return { available: false, isSoftware: true };
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param));
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return {
+      available: true,
+      isSoftware: /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu),
+    };
   } catch {
-    return true;
+    return { available: false, isSoftware: true };
   }
 }
 
@@ -112,6 +116,7 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
   const [explodeFactor, setExplodeFactor] = useState(0);
   const [preset, setPreset] = useState<CameraPreset>('iso');
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
 
   const explodeTargetRef = useRef(0);
   const presetTriggerRef = useRef<{ preset: CameraPreset; nonce: number }>({
@@ -135,7 +140,13 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
+    const webglStatus = probeWebGLSupport();
+    if (!webglStatus.available) {
+      setWebglUnavailable(true);
+      return;
+    }
+    setWebglUnavailable(false);
+    const isSoftwareGl = webglStatus.isSoftware;
     const dynastyPalette = ASSET_MANIFEST.dynasties[chapter.dynastyId].palette;
 
     const scene = new THREE.Scene();
@@ -148,10 +159,16 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.2, 180);
     camera.position.set(11.5, 9.2, 16.5);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglUnavailable(true);
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -547,6 +564,38 @@ export function Castle3DViewer({ chapter, className = '' }: Castle3DViewerProps)
       renderer.dispose();
     };
   }, [chapter]);
+
+  if (webglUnavailable) {
+    return (
+      <div
+        role="region"
+        aria-label="Architectural Fortress Summary"
+        className={`relative flex flex-col items-center justify-center overflow-hidden rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] p-6 text-center ${className}`}
+      >
+        <p className="font-cinzel text-xs font-semibold tracking-[0.22em] text-[var(--accent-2-ink)] uppercase">
+          3D Preview Unavailable
+        </p>
+        <h3 className="font-manrope mt-2 text-lg font-semibold text-[var(--text)]">
+          {chapter.title} · Structural Blueprint
+        </h3>
+        <p className="mt-2 max-w-md text-xs leading-relaxed text-[var(--text-muted)]">
+          Hardware-accelerated WebGL is unavailable or disabled in this browser context. You can
+          still review fortress mass composition below and launch the 2D rigid-body siege normally.
+        </p>
+        <div className="mt-4 flex flex-wrap justify-center gap-3 text-xs text-[var(--text)] tabular-nums">
+          <span className="rounded border border-[var(--panel-border)] bg-[var(--bg)] px-3 py-1.5">
+            {chapter.blocks.length} Rigid Bodies
+          </span>
+          <span className="rounded border border-[var(--panel-border)] bg-[var(--bg)] px-3 py-1.5">
+            Target Destruction: {chapter.requiredDestructionPercent}%
+          </span>
+          <span className="rounded border border-[var(--panel-border)] bg-[var(--bg)] px-3 py-1.5">
+            Required Score: {chapter.requiredScore.toLocaleString()}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`relative overflow-hidden rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] ${className}`}>

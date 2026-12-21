@@ -5,7 +5,7 @@ import { getBackdropImageStyle, getChapterBackdrop, getDynastyGallery } from '..
 import { soundEngine } from '../audio/soundEngine';
 import { Castle3DViewer } from '../components/Castle3DViewer';
 import { TopNav } from '../components/TopNav';
-import { getChapterById, getDynastyById } from '../data/campaign';
+import { CHAPTERS, getChapterById, getDynastyById } from '../data/campaign';
 import { LAUNCHER_ORDER, LAUNCHERS } from '../data/launchers';
 import { PROJECTILES, PROJECTILE_ORDER } from '../data/projectiles';
 import { isChapterUnlocked, useGameStore } from '../store/useGameStore';
@@ -13,14 +13,16 @@ import { isChapterUnlocked, useGameStore } from '../store/useGameStore';
 export function ChapterBriefingPage() {
   const { chapterId } = useParams<{ chapterId: string }>();
   const navigate = useNavigate();
-  const id = Math.max(1, Math.min(12, Number(chapterId) || 1));
-  const chapter = getChapterById(id);
+  const parsedChapterId =
+    chapterId && /^[1-9]\d*$/.test(chapterId) ? Number.parseInt(chapterId, 10) : NaN;
+  const isValidRouteId = Number.isInteger(parsedChapterId) && parsedChapterId >= 1 && parsedChapterId <= CHAPTERS.length;
+  const chapter = getChapterById(isValidRouteId ? parsedChapterId : 1);
   const dynasty = getDynastyById(chapter.dynastyId);
   const progress = useGameStore((s) => s.progress);
   const setChapterBackdrop = useGameStore((s) => s.setChapterBackdrop);
   const setSelectedLauncher = useGameStore((s) => s.setSelectedLauncher);
 
-  const unlocked = isChapterUnlocked(progress, chapter.id);
+  const unlocked = isValidRouteId && isChapterUnlocked(progress, chapter.id);
   const bestScore = progress.bestScoresByChapter[chapter.id] ?? 0;
   const earnedStars = progress.starsByChapter[chapter.id] ?? 0;
   const selectedSrc = progress.selectedBackdropByChapter[chapter.id];
@@ -33,7 +35,7 @@ export function ChapterBriefingPage() {
     soundEngine.startAmbience(dynasty.audioProfile);
   }, [dynasty.audioProfile, progress.settings, unlocked]);
 
-  if (!unlocked) {
+  if (!isValidRouteId || !unlocked) {
     return <Navigate to="/campaign" replace />;
   }
 
@@ -62,7 +64,11 @@ export function ChapterBriefingPage() {
         <div className="absolute inset-0 bg-gradient-to-b from-[var(--bg)]/88 via-[var(--bg)]/84 to-[var(--bg)]" />
       </div>
 
-      <main className="relative z-10 mx-auto max-w-[1280px] px-6 pt-24 pb-12 lg:px-10">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="relative z-10 mx-auto max-w-[1280px] px-6 pt-24 pb-12 lg:px-10 focus:outline-none"
+      >
         {/* Breadcrumb & Return */}
         <div className="mb-6 flex items-center justify-between gap-4">
           <button

@@ -181,7 +181,11 @@ export function CampaignMapPage() {
     >
       <TopNav />
 
-      <main className="mx-auto max-w-[1280px] px-4 pt-22 pb-10 sm:px-6 lg:px-10">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-[1280px] px-4 pt-22 pb-10 sm:px-6 lg:px-10 focus:outline-none"
+      >
         {/* Compact Editorial Header Row */}
         <div className="mb-5 flex flex-col justify-between gap-4 border-b border-[var(--panel-border)]/70 pb-4 lg:flex-row lg:items-end">
           <div>

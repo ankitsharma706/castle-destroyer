@@ -20,6 +20,7 @@ export interface ChapterObjectiveEvaluationInput {
   requiredScore: number;
   requiredDestructionPercent: number;
   advancedScoreTarget: number;
+  starThresholds?: [number, number, number];
   specialObjectives: SpecialObjectiveSpec[];
   gameplayScore: number;
   metrics: DestructionMetrics;
@@ -178,12 +179,14 @@ export function evaluateChapterObjectives(
   let stars: 0 | 1 | 2 | 3 = 0;
   if (allMandatoryMet) {
     stars = 1;
-    const twoStarThreshold = Math.max(85, input.requiredDestructionPercent + 5);
+    const twoStarThreshold =
+      input.starThresholds?.[1] ?? Math.max(85, input.requiredDestructionPercent + 5);
+    const threeStarThreshold = input.starThresholds?.[2] ?? 95;
     if (input.metrics.destructionPercent >= twoStarThreshold) {
       stars = 2;
     }
     if (
-      input.metrics.destructionPercent >= 95 &&
+      input.metrics.destructionPercent >= threeStarThreshold &&
       input.gameplayScore >= input.advancedScoreTarget
     ) {
       stars = 3;

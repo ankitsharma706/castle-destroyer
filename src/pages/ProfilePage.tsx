@@ -37,17 +37,37 @@ export function ProfilePage() {
     URL.revokeObjectURL(url);
   };
 
+  const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const res = importProgressJson(text);
-    if (res.ok) {
-      setImportNotice({ ok: true, text: 'Campaign progress validated and restored successfully.' });
-    } else {
-      setImportNotice({ ok: false, text: res.error });
+    try {
+      if (file.size > MAX_IMPORT_BYTES) {
+        setImportNotice({
+          ok: false,
+          text: 'Import file exceeds the 2 MB maximum size limit. Please select a valid progress backup.',
+        });
+        return;
+      }
+      const text = await file.text();
+      const res = importProgressJson(text);
+      if (res.ok) {
+        setImportNotice({
+          ok: true,
+          text: res.warning ?? 'Campaign progress validated and restored successfully.',
+        });
+      } else {
+        setImportNotice({ ok: false, text: res.error });
+      }
+    } catch {
+      setImportNotice({
+        ok: false,
+        text: 'Unable to read the selected file. Check file permissions and try again.',
+      });
+    } finally {
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const handleLogout = () => {
@@ -122,7 +142,11 @@ export function ProfilePage() {
         </div>
       </div>
 
-      <main className="mx-auto max-w-[1280px] space-y-10 px-6 py-10 lg:px-10">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-[1280px] space-y-10 px-6 py-10 lg:px-10 focus:outline-none"
+      >
         {/* Campaign Summary Strip */}
         <section className="grid grid-cols-2 gap-6 border-b border-[var(--panel-border)]/70 pb-8 sm:grid-cols-4">
           <div>

@@ -12,22 +12,25 @@ import {
   isCampaignComplete,
   useGameStore,
 } from '../store/useGameStore';
+import { useEffectiveReducedMotion } from '../utils/useReducedMotion';
 
 export function EndingPage() {
   const navigate = useNavigate();
   const progress = useGameStore((s) => s.progress);
   const completedAll = isCampaignComplete(progress);
+  const reducedMotion = useEffectiveReducedMotion();
   const [montageIndex, setMontageIndex] = useState(0);
 
   useEffect(() => {
     if (!completedAll) return;
     soundEngine.syncSettings(progress.settings);
     soundEngine.startAmbience('princess');
+    if (reducedMotion) return;
     const timer = window.setInterval(() => {
       setMontageIndex((idx) => (idx + 1) % DYNASTIES.length);
     }, 4500);
     return () => window.clearInterval(timer);
-  }, [completedAll, progress.settings]);
+  }, [completedAll, progress.settings, reducedMotion]);
 
   if (!completedAll) {
     return (
@@ -36,7 +39,11 @@ export function EndingPage() {
         className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
       >
         <TopNav />
-        <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center px-6 text-center">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center px-6 text-center focus:outline-none"
+        >
           <Lock className="h-10 w-10 text-[var(--accent-2)]" />
           <h1 className="font-cinzel mt-5 text-2xl text-[var(--text)]">
             The Final Chronicle Remains Sealed
@@ -84,7 +91,11 @@ export function EndingPage() {
         <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/82 to-[var(--bg)]/90" />
       </div>
 
-      <main className="relative z-10 mx-auto max-w-4xl px-6 py-16 text-center">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="relative z-10 mx-auto max-w-4xl px-6 py-16 text-center focus:outline-none"
+      >
         <Crown className="mx-auto h-10 w-10 text-[var(--accent-2)]" />
         <p className="font-cinzel mt-4 text-xs font-semibold tracking-[0.34em] text-[var(--accent-2-ink)]">
           THE FALL OF DYNASTIES

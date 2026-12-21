@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { DynastyKey } from '../assets/manifest';
-import { CHAPTERS, DYNASTIES } from '../data/chapters';
+import { ACHIEVEMENTS, CHAPTERS, DYNASTIES } from '../data/chapters';
 import { LAUNCHERS, LauncherId } from '../data/launchers';
 import { getUnlockedProjectilesAtChapter, ProjectileId } from '../data/projectiles';
 import {
@@ -18,6 +18,20 @@ export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type MusicThemeId = 'miami_sunshine' | 'here_it_comes_again' | 'medieval_ambient';
 
 export const PROGRESS_SCHEMA_VERSION = 2;
+
+const VALID_DYNASTIES = new Set<DynastyKey>(['princess', 'dragon', 'river', 'shadow']);
+const VALID_GRAPHICS_QUALITIES = new Set<GraphicsQuality>(['low', 'medium', 'high']);
+const VALID_MUSIC_THEMES = new Set<MusicThemeId>([
+  'miami_sunshine',
+  'here_it_comes_again',
+  'medieval_ambient',
+]);
+const VALID_ACHIEVEMENT_IDS = new Set(ACHIEVEMENTS.map((a) => a.id));
+const VALID_CHAPTER_IDS = new Set(CHAPTERS.map((c) => c.id));
+const CHAPTER_BY_ID = new Map(CHAPTERS.map((c) => [c.id, c]));
+
+const PROGRESS_PREFIX = 'cd_dynasties_progress_v1_';
+const CORRUPTED_BACKUP_PREFIX = 'cd_dynasties_corrupted_v1_';
 
 export interface PlayerSettings {
   masterVolume: number; // 0..1
@@ -48,8 +62,15 @@ export interface AttemptRecord {
   playedAt: string;
 }
 
+export interface StorageNotice {
+  id: string;
+  kind: 'corrupted' | 'save_failed' | 'warning';
+  message: string;
+}
+
 export interface PlayerProgress {
   schemaVersion: number;
+  revision?: number;
   accountId: string;
   username: string;
   currentDynasty: DynastyKey;
@@ -84,11 +105,219 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   reducedMotion: false,
 };
 
-const PROGRESS_PREFIX = 'cd_dynasties_progress_v1_';
+function sanitizeSelectedLauncher(raw: unknown, fallback: LauncherId): LauncherId {
+  if (typeof raw === 'string' && Object.prototype.hasOwnProperty.call(LAUNCHERS, raw)) {
+    return raw as LauncherId;
+  }
+  return fallback;
+}
+
+function sanitizeDynastyKey(raw: unknown, fallback: DynastyKey): DynastyKey {
+  if (typeof raw === 'string' && VALID_DYNASTIES.has(raw as DynastyKey)) {
+    return raw as DynastyKey;
+  }
+  return fallback;
+}
+
+function sanitizeUnitVolume(raw: unknown, fallback: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(0, Math.min(1, raw));
+  }
+  return fallback;
+}
+
+export function sanitizeSettings(
+  raw: unknown,
+  fallback: PlayerSettings = DEFAULT_SETTINGS,
+): PlayerSettings {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...fallback };
+  }
+  const src = raw as Record<string, unknown>;
+  return {
+    masterVolume: sanitizeUnitVolume(src.masterVolume, fallback.masterVolume),
+    musicVolume: sanitizeUnitVolume(src.musicVolume, fallback.musicVolume),
+    sfxVolume: sanitizeUnitVolume(src.sfxVolume, fallback.sfxVolume),
+    muted: typeof src.muted === 'boolean' ? src.muted : fallback.muted,
+    musicTheme:
+      typeof src.musicTheme === 'string' &&
+      VALID_MUSIC_THEMES.has(src.musicTheme as MusicThemeId)
+        ? (src.musicTheme as MusicThemeId)
+        : fallback.musicTheme,
+    graphicsQuality:
+      typeof src.graphicsQuality === 'string' &&
+      VALID_GRAPHICS_QUALITIES.has(src.graphicsQuality as GraphicsQuality)
+        ? (src.graphicsQuality as GraphicsQuality)
+        : fallback.graphicsQuality,
+    particleEffects:
+      typeof src.particleEffects === 'boolean' ? src.particleEffects : fallback.particleEffects,
+    cameraShake: typeof src.cameraShake === 'boolean' ? src.cameraShake : fallback.cameraShake,
+    reducedMotion:
+      typeof src.reducedMotion === 'boolean' ? src.reducedMotion : fallback.reducedMotion,
+  };
+}
+
+function sanitizeFiniteCounter(raw: unknown, fallback: number, maxVal = 1_000_000): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return Math.min(maxVal, Math.round(raw));
+  }
+  return fallback;
+}
+
+function sanitizeAchievements(raw: unknown, fallback: string[] = []): string[] {
+  if (!Array.isArray(raw)) return [...fallback];
+  return Array.from(
+    new Set(
+      raw.filter((id): id is string => typeof id === 'string' && VALID_ACHIEVEMENT_IDS.has(id)),
+    ),
+  );
+}
+
+function sanitizeSeenDynastyIntros(raw: unknown): DynastyKey[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw.filter((d): d is DynastyKey => typeof d === 'string' && VALID_DYNASTIES.has(d as DynastyKey)),
+    ),
+  );
+}
+
+export function sanitizeAttemptHistory(raw: unknown): {
+  valid: AttemptRecord[];
+  droppedCount: number;
+} {
+  if (!Array.isArray(raw)) {
+    return { valid: [], droppedCount: raw !== undefined ? 1 : 0 };
+  }
+
+  const valid: AttemptRecord[] = [];
+  let droppedCount = 0;
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      droppedCount += 1;
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const chapterId = rec.chapterId;
+    if (
+      typeof rec.id !== 'string' ||
+      rec.id.trim().length === 0 ||
+      typeof chapterId !== 'number' ||
+      !Number.isInteger(chapterId) ||
+      !VALID_CHAPTER_IDS.has(chapterId) ||
+      typeof rec.victory !== 'boolean' ||
+      typeof rec.score !== 'number' ||
+      !Number.isFinite(rec.score) ||
+      rec.score < 0 ||
+      typeof rec.stars !== 'number' ||
+      !Number.isInteger(rec.stars) ||
+      rec.stars < 0 ||
+      rec.stars > 3 ||
+      typeof rec.destructionPercent !== 'number' ||
+      !Number.isFinite(rec.destructionPercent) ||
+      rec.destructionPercent < 0 ||
+      rec.destructionPercent > 100 ||
+      typeof rec.projectilesUsed !== 'number' ||
+      !Number.isInteger(rec.projectilesUsed) ||
+      rec.projectilesUsed < 0 ||
+      typeof rec.chainReactions !== 'number' ||
+      !Number.isInteger(rec.chainReactions) ||
+      rec.chainReactions < 0 ||
+      typeof rec.completionSeconds !== 'number' ||
+      !Number.isFinite(rec.completionSeconds) ||
+      rec.completionSeconds < 0 ||
+      typeof rec.playedAt !== 'string'
+    ) {
+      droppedCount += 1;
+      continue;
+    }
+
+    const chapter = CHAPTER_BY_ID.get(chapterId) ?? CHAPTERS[0];
+    valid.push({
+      id: rec.id.slice(0, 64),
+      chapterId,
+      chapterTitle:
+        typeof rec.chapterTitle === 'string' && rec.chapterTitle.trim().length > 0
+          ? rec.chapterTitle.slice(0, 120)
+          : chapter.title,
+      dynastyId: sanitizeDynastyKey(rec.dynastyId, chapter.dynastyId),
+      victory: rec.victory,
+      score: Math.min(10_000_000, Math.round(rec.score)),
+      stars: rec.victory ? Math.max(1, Math.min(3, rec.stars)) : 0,
+      destructionPercent: Math.round(Math.min(100, rec.destructionPercent) * 10) / 10,
+      projectilesUsed: Math.min(100, rec.projectilesUsed),
+      chainReactions: Math.min(1_000, rec.chainReactions),
+      wallsDestroyed:
+        typeof rec.wallsDestroyed === 'number' &&
+        Number.isFinite(rec.wallsDestroyed) &&
+        rec.wallsDestroyed >= 0
+          ? Math.min(10_000, Math.round(rec.wallsDestroyed))
+          : 0,
+      towersDestroyed:
+        typeof rec.towersDestroyed === 'number' &&
+        Number.isFinite(rec.towersDestroyed) &&
+        rec.towersDestroyed >= 0
+          ? Math.min(1_000, Math.round(rec.towersDestroyed))
+          : 0,
+      completionSeconds: Math.min(86_400, Math.round(rec.completionSeconds)),
+      playedAt: rec.playedAt.slice(0, 64),
+    });
+
+    if (valid.length >= 80) break;
+  }
+
+  return { valid, droppedCount };
+}
+
+function sanitizeNumberRecord(
+  raw: unknown,
+  minVal: number,
+  maxVal: number,
+  decimals = 0,
+): Record<number, number> {
+  const out: Record<number, number> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const id = Number(key);
+    const num = Number(val);
+    if (
+      Number.isInteger(id) &&
+      VALID_CHAPTER_IDS.has(id) &&
+      typeof val === 'number' &&
+      Number.isFinite(num) &&
+      num >= minVal
+    ) {
+      const clamped = Math.min(maxVal, num);
+      const factor = Math.pow(10, decimals);
+      out[id] = decimals > 0 ? Math.round(clamped * factor) / factor : Math.round(clamped);
+    }
+  }
+  return out;
+}
+
+function sanitizeBackdropsRecord(raw: unknown): Record<number, string> {
+  const out: Record<number, string> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const id = Number(key);
+    if (
+      Number.isInteger(id) &&
+      VALID_CHAPTER_IDS.has(id) &&
+      typeof val === 'string' &&
+      val.startsWith('/') &&
+      val.length <= 240
+    ) {
+      out[id] = val;
+    }
+  }
+  return out;
+}
 
 export function createInitialProgress(accountId: string, username: string): PlayerProgress {
   return {
     schemaVersion: PROGRESS_SCHEMA_VERSION,
+    revision: 1,
     accountId,
     username,
     currentDynasty: 'princess',
@@ -122,103 +351,253 @@ export function sanitizeSequentialUnlockedChapters(completedChapters: Iterable<n
 }
 
 /**
- * Versioned migration preserving existing player accounts and compatible v1 saved progress
- * while enforcing strict sequential progression locks and populating v2 fields.
+ * Normalizes a completed chapter list to a valid contiguous prefix 1..K
+ * so corrupted or hand-edited completion arrays cannot create unreachable gaps.
  */
-function migrateProgressData(
+function normalizeSequentialCompletedChapters(rawCompleted: number[]): number[] {
+  const set = new Set(rawCompleted.filter((n) => Number.isInteger(n) && VALID_CHAPTER_IDS.has(n)));
+  const sequential: number[] = [];
+  for (let ch = 1; ch <= CHAPTERS.length; ch += 1) {
+    if (!set.has(ch)) break;
+    sequential.push(ch);
+  }
+  return sequential;
+}
+
+/**
+ * Versioned migration preserving existing player accounts and compatible v1 saved progress
+ * while enforcing strict sequential progression locks and validating every persisted field.
+ */
+export function migrateProgressData(
   parsed: Partial<PlayerProgress>,
   accountId: string,
   username: string,
 ): PlayerProgress {
   const base = createInitialProgress(accountId, username);
-  const validChapterIds = new Set(CHAPTERS.map((c) => c.id));
-  const completedChapters = Array.isArray(parsed.completedChapters)
-    ? Array.from(
-        new Set(
-          parsed.completedChapters.filter(
-            (n): n is number => typeof n === 'number' && validChapterIds.has(n),
-          ),
-        ),
-      ).sort((a, b) => a - b)
+  const rawCompleted = Array.isArray(parsed.completedChapters)
+    ? parsed.completedChapters.filter(
+        (n): n is number => typeof n === 'number' && Number.isInteger(n) && VALID_CHAPTER_IDS.has(n),
+      )
     : [];
+  const completedChapters = normalizeSequentialCompletedChapters(rawCompleted);
   const unlockedChapters = sanitizeSequentialUnlockedChapters(completedChapters);
   const highestUnlocked = unlockedChapters[unlockedChapters.length - 1] ?? 1;
-  const activeChapterObj = CHAPTERS.find((c) => c.id === highestUnlocked) ?? CHAPTERS[0];
+  const activeChapterObj = CHAPTER_BY_ID.get(highestUnlocked) ?? CHAPTERS[0];
 
-  const attemptHistory = Array.isArray(parsed.attemptHistory) ? parsed.attemptHistory : [];
-  const migratedBestDestruction: Record<number, number> = {
-    ...(parsed.bestDestructionByChapter && typeof parsed.bestDestructionByChapter === 'object'
-      ? parsed.bestDestructionByChapter
-      : {}),
-  };
+  const { valid: attemptHistory } = sanitizeAttemptHistory(parsed.attemptHistory);
+  const migratedBestDestruction = sanitizeNumberRecord(parsed.bestDestructionByChapter, 0, 100, 1);
 
   for (const att of attemptHistory) {
-    if (
-      typeof att?.chapterId === 'number' &&
-      typeof att?.destructionPercent === 'number' &&
-      att.destructionPercent > (migratedBestDestruction[att.chapterId] ?? 0)
-    ) {
+    if (att.destructionPercent > (migratedBestDestruction[att.chapterId] ?? 0)) {
       migratedBestDestruction[att.chapterId] = Math.min(100, att.destructionPercent);
     }
   }
 
   return {
-    ...base,
-    ...parsed,
     schemaVersion: PROGRESS_SCHEMA_VERSION,
+    revision: sanitizeFiniteCounter(parsed.revision, 1, 1_000_000_000),
     accountId,
-    username: parsed.username || username,
+    username:
+      typeof parsed.username === 'string' && parsed.username.trim().length > 0
+        ? parsed.username.trim().slice(0, 32)
+        : username,
     currentChapter: activeChapterObj.id,
-    currentDynasty: activeChapterObj.dynastyId,
-    unlockedChapters,
+    currentDynasty: sanitizeDynastyKey(parsed.currentDynasty, activeChapterObj.dynastyId),
     completedChapters,
-    seenDynastyIntros: Array.isArray(parsed.seenDynastyIntros) ? parsed.seenDynastyIntros : [],
-    starsByChapter: parsed.starsByChapter ?? {},
-    bestScoresByChapter: parsed.bestScoresByChapter ?? {},
+    unlockedChapters,
+    seenDynastyIntros: sanitizeSeenDynastyIntros(parsed.seenDynastyIntros),
+    starsByChapter: sanitizeNumberRecord(parsed.starsByChapter, 0, 3, 0),
+    bestScoresByChapter: sanitizeNumberRecord(parsed.bestScoresByChapter, 0, 10_000_000, 0),
     bestDestructionByChapter: migratedBestDestruction,
-    selectedBackdropByChapter:
-      parsed.selectedBackdropByChapter && typeof parsed.selectedBackdropByChapter === 'object'
-        ? parsed.selectedBackdropByChapter
-        : {},
-    selectedLauncher:
-      parsed.selectedLauncher && parsed.selectedLauncher in LAUNCHERS
-        ? parsed.selectedLauncher
-        : 'siege_carriage',
+    selectedBackdropByChapter: sanitizeBackdropsRecord(parsed.selectedBackdropByChapter),
+    selectedLauncher: sanitizeSelectedLauncher(parsed.selectedLauncher, base.selectedLauncher),
     unlockedProjectiles: getUnlockedProjectilesAtChapter(highestUnlocked),
-    totalWallsDestroyed:
-      typeof parsed.totalWallsDestroyed === 'number' ? parsed.totalWallsDestroyed : 0,
-    totalTowersDestroyed:
-      typeof parsed.totalTowersDestroyed === 'number' ? parsed.totalTowersDestroyed : 0,
+    totalWallsDestroyed: sanitizeFiniteCounter(parsed.totalWallsDestroyed, 0),
+    totalTowersDestroyed: sanitizeFiniteCounter(parsed.totalTowersDestroyed, 0),
+    totalProjectilesLaunched: sanitizeFiniteCounter(parsed.totalProjectilesLaunched, 0),
     attemptHistory,
-    achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
-    settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+    achievements: sanitizeAchievements(parsed.achievements),
+    settings: sanitizeSettings(parsed.settings, DEFAULT_SETTINGS),
+    lastPlayedDate:
+      typeof parsed.lastPlayedDate === 'string' && parsed.lastPlayedDate.length > 0
+        ? parsed.lastPlayedDate.slice(0, 64)
+        : base.lastPlayedDate,
   };
 }
 
-function loadProgressFromStorage(accountId: string, username: string): PlayerProgress {
+function getStorageSafe(): Storage | null {
   try {
-    const raw = localStorage.getItem(`${PROGRESS_PREFIX}${accountId}`);
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function loadProgressFromStorage(
+  accountId: string,
+  username: string,
+): { progress: PlayerProgress; notice: StorageNotice | null } {
+  const storage = getStorageSafe();
+  if (!storage) {
+    return {
+      progress: createInitialProgress(accountId, username),
+      notice: {
+        id: `notice_${Date.now()}`,
+        kind: 'warning',
+        message: 'Browser local storage is unavailable; campaign progress exists only in memory for this session.',
+      },
+    };
+  }
+
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(`${PROGRESS_PREFIX}${accountId}`);
     if (!raw) {
       const fresh = createInitialProgress(accountId, username);
       saveProgressToStorage(fresh);
-      return fresh;
+      return { progress: fresh, notice: null };
     }
-    const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
-    const migrated = migrateProgressData(parsed, accountId, username);
-    if ((parsed.schemaVersion ?? 1) < PROGRESS_SCHEMA_VERSION) {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Corrupted progress object');
+    }
+    const migrated = migrateProgressData(parsed as Partial<PlayerProgress>, accountId, username);
+    if (((parsed as Partial<PlayerProgress>).schemaVersion ?? 1) < PROGRESS_SCHEMA_VERSION) {
       saveProgressToStorage(migrated);
     }
-    return migrated;
+    return { progress: migrated, notice: null };
   } catch {
-    return createInitialProgress(accountId, username);
+    // Preserve corrupted payload before initializing fresh state so player data isn't silently destroyed.
+    if (raw) {
+      try {
+        storage.setItem(`${CORRUPTED_BACKUP_PREFIX}${accountId}_${Date.now()}`, raw);
+      } catch {
+        // Ignore backup quota failure.
+      }
+    }
+    return {
+      progress: createInitialProgress(accountId, username),
+      notice: {
+        id: `corrupted_${Date.now()}`,
+        kind: 'corrupted',
+        message:
+          'Saved campaign progress could not be read and was backed up for recovery. Export or restore a backup if needed.',
+      },
+    };
   }
 }
 
-function saveProgressToStorage(progress: PlayerProgress): void {
+function saveProgressToStorage(progress: PlayerProgress): { ok: true } | { ok: false; notice: StorageNotice } {
+  const storage = getStorageSafe();
+  if (!storage) {
+    return {
+      ok: false,
+      notice: {
+        id: `save_err_${Date.now()}`,
+        kind: 'save_failed',
+        message: 'Browser storage is unavailable. Export your JSON progress before closing this tab.',
+      },
+    };
+  }
   try {
-    localStorage.setItem(`${PROGRESS_PREFIX}${progress.accountId}`, JSON.stringify(progress));
+    storage.setItem(`${PROGRESS_PREFIX}${progress.accountId}`, JSON.stringify(progress));
+    return { ok: true };
   } catch {
-    // Ignore storage quota issues safely
+    return {
+      ok: false,
+      notice: {
+        id: `save_err_${Date.now()}`,
+        kind: 'save_failed',
+        message:
+          'Unable to save progress to browser storage (storage quota full or blocked). Export JSON to avoid losing progress.',
+      },
+    };
+  }
+}
+
+/**
+ * Reconciles in-memory state with any newer writes committed by another open tab
+ * for the same commander account so concurrent tabs do not clobber progress.
+ */
+function mergeProgressSnapshots(local: PlayerProgress, remote: PlayerProgress): PlayerProgress {
+  const remoteRev = remote.revision ?? 0;
+  const localRev = local.revision ?? 0;
+  if (remoteRev <= localRev) return local;
+
+  const mergedCompleted = normalizeSequentialCompletedChapters([
+    ...local.completedChapters,
+    ...remote.completedChapters,
+  ]);
+  const mergedUnlocked = sanitizeSequentialUnlockedChapters(mergedCompleted);
+  const highestUnlocked = mergedUnlocked[mergedUnlocked.length - 1] ?? 1;
+  const targetChapter = CHAPTER_BY_ID.get(highestUnlocked) ?? CHAPTERS[0];
+
+  const starsByChapter: Record<number, number> = { ...remote.starsByChapter };
+  for (const [k, v] of Object.entries(local.starsByChapter)) {
+    const id = Number(k);
+    starsByChapter[id] = Math.max(starsByChapter[id] ?? 0, v);
+  }
+
+  const bestScoresByChapter: Record<number, number> = { ...remote.bestScoresByChapter };
+  for (const [k, v] of Object.entries(local.bestScoresByChapter)) {
+    const id = Number(k);
+    bestScoresByChapter[id] = Math.max(bestScoresByChapter[id] ?? 0, v);
+  }
+
+  const bestDestructionByChapter: Record<number, number> = { ...remote.bestDestructionByChapter };
+  for (const [k, v] of Object.entries(local.bestDestructionByChapter)) {
+    const id = Number(k);
+    bestDestructionByChapter[id] = Math.max(bestDestructionByChapter[id] ?? 0, v);
+  }
+
+  const attemptById = new Map<string, AttemptRecord>();
+  for (const att of [...remote.attemptHistory, ...local.attemptHistory]) {
+    if (!attemptById.has(att.id)) {
+      attemptById.set(att.id, att);
+    }
+  }
+  const attemptHistory = Array.from(attemptById.values())
+    .sort((a, b) => b.playedAt.localeCompare(a.playedAt))
+    .slice(0, 80);
+
+  return {
+    ...remote,
+    revision: Math.max(localRev, remoteRev),
+    currentChapter: targetChapter.id,
+    currentDynasty: targetChapter.dynastyId,
+    completedChapters: mergedCompleted,
+    unlockedChapters: mergedUnlocked,
+    seenDynastyIntros: Array.from(
+      new Set([...remote.seenDynastyIntros, ...local.seenDynastyIntros]),
+    ),
+    starsByChapter,
+    bestScoresByChapter,
+    bestDestructionByChapter,
+    unlockedProjectiles: getUnlockedProjectilesAtChapter(highestUnlocked),
+    totalWallsDestroyed: Math.max(local.totalWallsDestroyed, remote.totalWallsDestroyed),
+    totalTowersDestroyed: Math.max(local.totalTowersDestroyed, remote.totalTowersDestroyed),
+    totalProjectilesLaunched: Math.max(
+      local.totalProjectilesLaunched,
+      remote.totalProjectilesLaunched,
+    ),
+    achievements: Array.from(new Set([...remote.achievements, ...local.achievements])),
+    attemptHistory,
+  };
+}
+
+function readLatestStoredSnapshot(current: PlayerProgress): PlayerProgress {
+  const storage = getStorageSafe();
+  if (!storage) return current;
+  try {
+    const raw = storage.getItem(`${PROGRESS_PREFIX}${current.accountId}`);
+    if (!raw) return current;
+    const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return current;
+    const migrated = migrateProgressData(parsed, current.accountId, current.username);
+    return mergeProgressSnapshots(current, migrated);
+  } catch {
+    return current;
   }
 }
 
@@ -266,9 +645,15 @@ export interface ChapterResultInput {
   completionSeconds: number;
 }
 
+export type ImportProgressResult =
+  | { ok: true; warning?: string }
+  | { ok: false; error: string };
+
 interface GameStoreState {
   session: LocalSession | null;
   progress: PlayerProgress;
+  storageNotice: StorageNotice | null;
+  dismissStorageNotice: () => void;
   setSession: (session: LocalSession) => void;
   enterGuestMode: () => void;
   logout: () => void;
@@ -284,50 +669,58 @@ interface GameStoreState {
   setSelectedLauncher: (launcherId: LauncherId) => void;
   resetProgress: () => void;
   exportProgressJson: () => string;
-  importProgressJson: (jsonText: string) => { ok: true } | { ok: false; error: string };
+  importProgressJson: (jsonText: string) => ImportProgressResult;
 }
 
 const initialSession = restoreSession();
-const initialProgress = initialSession
+const initialLoaded = initialSession
   ? loadProgressFromStorage(initialSession.accountId, initialSession.username)
   : loadProgressFromStorage('guest_commander', 'Guest Commander');
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   session: initialSession,
-  progress: initialProgress,
+  progress: initialLoaded.progress,
+  storageNotice: initialLoaded.notice,
+
+  dismissStorageNotice: () => set({ storageNotice: null }),
 
   setSession: (session) => {
     const loaded = loadProgressFromStorage(session.accountId, session.username);
-    set({ session, progress: loaded });
+    set({ session, progress: loaded.progress, storageNotice: loaded.notice });
   },
 
   enterGuestMode: () => {
     const guest = createGuestSession();
     const loaded = loadProgressFromStorage(guest.accountId, guest.username);
-    set({ session: guest, progress: loaded });
+    set({ session: guest, progress: loaded.progress, storageNotice: loaded.notice });
   },
 
   logout: () => {
     clearSession();
     const guestFallback = loadProgressFromStorage('guest_commander', 'Guest Commander');
-    set({ session: null, progress: guestFallback });
+    set({ session: null, progress: guestFallback.progress, storageNotice: guestFallback.notice });
   },
 
   markDynastyIntroSeen: (dynastyId) => {
-    const current = get().progress;
+    if (!VALID_DYNASTIES.has(dynastyId)) return;
+    const current = readLatestStoredSnapshot(get().progress);
     if (current.seenDynastyIntros.includes(dynastyId)) return;
     const updated: PlayerProgress = {
       ...current,
+      revision: (current.revision ?? 0) + 1,
       seenDynastyIntros: [...current.seenDynastyIntros, dynastyId],
       lastPlayedDate: new Date().toISOString(),
     };
-    saveProgressToStorage(updated);
-    set({ progress: updated });
+    const saveRes = saveProgressToStorage(updated);
+    set({
+      progress: updated,
+      ...(saveRes.ok ? {} : { storageNotice: saveRes.notice }),
+    });
   },
 
   recordChapterAttempt: (input) => {
-    const current = get().progress;
-    const chapter = CHAPTERS.find((c) => c.id === input.chapterId) ?? CHAPTERS[0];
+    const current = readLatestStoredSnapshot(get().progress);
+    const chapter = CHAPTER_BY_ID.get(input.chapterId) ?? CHAPTERS[0];
 
     const attempt: AttemptRecord = {
       id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -335,14 +728,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       chapterTitle: chapter.title,
       dynastyId: chapter.dynastyId,
       victory: input.victory,
-      score: Math.round(input.score),
-      stars: input.victory ? Math.max(1, Math.min(3, input.stars)) : 0,
-      destructionPercent: Math.round(input.destructionPercent * 10) / 10,
-      projectilesUsed: input.projectilesUsed,
-      chainReactions: input.chainReactions,
-      wallsDestroyed: input.wallsDestroyed ?? 0,
-      towersDestroyed: input.towersDestroyed ?? 0,
-      completionSeconds: Math.round(input.completionSeconds),
+      score: Math.max(0, Math.round(Number.isFinite(input.score) ? input.score : 0)),
+      stars: input.victory ? Math.max(1, Math.min(3, Math.round(input.stars))) : 0,
+      destructionPercent:
+        Math.round(
+          Math.max(0, Math.min(100, Number.isFinite(input.destructionPercent) ? input.destructionPercent : 0)) * 10,
+        ) / 10,
+      projectilesUsed: Math.max(0, Math.round(input.projectilesUsed)),
+      chainReactions: Math.max(0, Math.round(input.chainReactions)),
+      wallsDestroyed: Math.max(0, Math.round(input.wallsDestroyed ?? 0)),
+      towersDestroyed: Math.max(0, Math.round(input.towersDestroyed ?? 0)),
+      completionSeconds: Math.max(1, Math.round(input.completionSeconds)),
       playedAt: new Date().toISOString(),
     };
 
@@ -362,8 +758,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       completedSet.add(input.chapterId);
     }
 
-    const completedArr = Array.from(completedSet).sort((a, b) => a - b);
-    const unlockedArr = sanitizeSequentialUnlockedChapters(completedSet);
+    const completedArr = normalizeSequentialCompletedChapters(Array.from(completedSet));
+    const unlockedArr = sanitizeSequentialUnlockedChapters(completedArr);
 
     if (input.victory) {
       const nextChapterId = input.chapterId + 1;
@@ -373,7 +769,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         !prevUnlockedSet.has(nextChapterId)
       ) {
         newlyUnlockedChapter = nextChapterId;
-        const nextChapter = CHAPTERS.find((c) => c.id === nextChapterId);
+        const nextChapter = CHAPTER_BY_ID.get(nextChapterId);
         if (nextChapter && nextChapter.dynastyId !== chapter.dynastyId) {
           newlyUnlockedDynasty = nextChapter.dynastyId;
         }
@@ -395,7 +791,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       [input.chapterId]: Math.max(prevBestDestruction, attempt.destructionPercent),
     };
 
-    const achSet = new Set(current.achievements);
+    const achSet = new Set(sanitizeAchievements(current.achievements));
     const beforeCount = achSet.size;
     if (completedSet.has(1)) achSet.add('first_breach');
     if (input.chainReactions >= 4) achSet.add('chain_architect');
@@ -413,11 +809,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         : [];
 
     const highestUnlocked = unlockedArr[unlockedArr.length - 1] ?? 1;
-    const nextCurrentChapter = CHAPTERS.find((c) => c.id === highestUnlocked) ?? chapter;
+    const nextCurrentChapter = CHAPTER_BY_ID.get(highestUnlocked) ?? chapter;
 
     const updated: PlayerProgress = {
       ...current,
       schemaVersion: PROGRESS_SCHEMA_VERSION,
+      revision: (current.revision ?? 0) + 1,
       currentChapter: nextCurrentChapter.id,
       currentDynasty: nextCurrentChapter.dynastyId,
       completedChapters: completedArr,
@@ -426,16 +823,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       bestScoresByChapter: updatedBestScores,
       bestDestructionByChapter: updatedBestDestruction,
       unlockedProjectiles: getUnlockedProjectilesAtChapter(highestUnlocked),
-      totalWallsDestroyed: current.totalWallsDestroyed + (input.wallsDestroyed ?? 0),
-      totalTowersDestroyed: current.totalTowersDestroyed + (input.towersDestroyed ?? 0),
+      totalWallsDestroyed: current.totalWallsDestroyed + (attempt.wallsDestroyed ?? 0),
+      totalTowersDestroyed: current.totalTowersDestroyed + (attempt.towersDestroyed ?? 0),
       attemptHistory: [attempt, ...current.attemptHistory].slice(0, 80),
-      totalProjectilesLaunched: current.totalProjectilesLaunched + input.projectilesUsed,
+      totalProjectilesLaunched: current.totalProjectilesLaunched + attempt.projectilesUsed,
       achievements: Array.from(achSet),
       lastPlayedDate: new Date().toISOString(),
     };
 
-    saveProgressToStorage(updated);
-    set({ progress: updated });
+    const saveRes = saveProgressToStorage(updated);
+    set({
+      progress: updated,
+      ...(saveRes.ok ? {} : { storageNotice: saveRes.notice }),
+    });
 
     return {
       newlyUnlockedChapter,
@@ -446,44 +846,63 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   updateSettings: (partial) => {
-    const current = get().progress;
+    const current = readLatestStoredSnapshot(get().progress);
+    const mergedSettings = sanitizeSettings({ ...current.settings, ...partial }, current.settings);
     const updated: PlayerProgress = {
       ...current,
-      settings: { ...current.settings, ...partial },
+      revision: (current.revision ?? 0) + 1,
+      settings: mergedSettings,
     };
-    saveProgressToStorage(updated);
-    set({ progress: updated });
+    const saveRes = saveProgressToStorage(updated);
+    set({
+      progress: updated,
+      ...(saveRes.ok ? {} : { storageNotice: saveRes.notice }),
+    });
   },
 
   setChapterBackdrop: (chapterId, backdropSrc) => {
-    const current = get().progress;
+    if (!VALID_CHAPTER_IDS.has(chapterId) || !backdropSrc.startsWith('/')) return;
+    const current = readLatestStoredSnapshot(get().progress);
     const updated: PlayerProgress = {
       ...current,
+      revision: (current.revision ?? 0) + 1,
       selectedBackdropByChapter: {
         ...current.selectedBackdropByChapter,
         [chapterId]: backdropSrc,
       },
     };
-    saveProgressToStorage(updated);
-    set({ progress: updated });
+    const saveRes = saveProgressToStorage(updated);
+    set({
+      progress: updated,
+      ...(saveRes.ok ? {} : { storageNotice: saveRes.notice }),
+    });
   },
 
   setSelectedLauncher: (launcherId) => {
-    const current = get().progress;
+    const current = readLatestStoredSnapshot(get().progress);
+    const safeLauncher = sanitizeSelectedLauncher(launcherId, current.selectedLauncher);
     const updated: PlayerProgress = {
       ...current,
-      selectedLauncher: launcherId,
+      revision: (current.revision ?? 0) + 1,
+      selectedLauncher: safeLauncher,
     };
-    saveProgressToStorage(updated);
-    set({ progress: updated });
+    const saveRes = saveProgressToStorage(updated);
+    set({
+      progress: updated,
+      ...(saveRes.ok ? {} : { storageNotice: saveRes.notice }),
+    });
   },
 
   resetProgress: () => {
     const current = get().progress;
     const fresh = createInitialProgress(current.accountId, current.username);
+    fresh.revision = (current.revision ?? 0) + 1;
     fresh.settings = { ...current.settings };
-    saveProgressToStorage(fresh);
-    set({ progress: fresh });
+    const saveRes = saveProgressToStorage(fresh);
+    set({
+      progress: fresh,
+      storageNotice: saveRes.ok ? null : saveRes.notice,
+    });
   },
 
   exportProgressJson: () => {
@@ -498,115 +917,127 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   importProgressJson: (jsonText) => {
     try {
-      const parsed = JSON.parse(jsonText);
-      const data = parsed?.progress ?? parsed;
-      if (!data || typeof data !== 'object') {
+      const parsed = JSON.parse(jsonText) as Record<string, unknown> | null;
+      const data = ((parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.progress) ||
+        parsed) as Record<string, unknown> | null;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
         return { ok: false, error: 'Invalid progress file structure.' };
       }
       if (!Array.isArray(data.unlockedChapters) || !Array.isArray(data.completedChapters)) {
         return { ok: false, error: 'Missing required campaign chapter progression fields.' };
       }
 
-      const validChapterIds = new Set(CHAPTERS.map((c) => c.id));
-      const sanitizedCompleted = Array.from(
-        new Set<number>(
-          data.completedChapters.filter(
-            (n: unknown): n is number => typeof n === 'number' && validChapterIds.has(n),
-          ),
-        ),
-      ).sort((a, b) => a - b);
+      const rawCompleted = data.completedChapters.filter(
+        (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && VALID_CHAPTER_IDS.has(n),
+      );
+      const uniqueCompleted = Array.from(new Set<number>(rawCompleted)).sort((a, b) => a - b);
 
-      const sanitizedUnlocked = sanitizeSequentialUnlockedChapters(sanitizedCompleted);
-
-      const sanitizedStars: Record<number, number> = {};
-      if (data.starsByChapter && typeof data.starsByChapter === 'object') {
-        for (const [k, v] of Object.entries(data.starsByChapter)) {
-          const id = Number(k);
-          const stars = Number(v);
-          if (validChapterIds.has(id) && Number.isFinite(stars)) {
-            sanitizedStars[id] = Math.max(0, Math.min(3, Math.round(stars)));
-          }
+      // Reject saves that claim completion or unlock skipping mandatory sequential prerequisites.
+      for (let i = 0; i < uniqueCompleted.length; i += 1) {
+        if (uniqueCompleted[i] !== i + 1) {
+          return {
+            ok: false,
+            error: `Import rejected: chapter ${uniqueCompleted[i]} cannot be completed before completing all prior chapters in order.`,
+          };
         }
       }
 
-      const sanitizedScores: Record<number, number> = {};
-      if (data.bestScoresByChapter && typeof data.bestScoresByChapter === 'object') {
-        for (const [k, v] of Object.entries(data.bestScoresByChapter)) {
-          const id = Number(k);
-          const score = Number(v);
-          if (validChapterIds.has(id) && Number.isFinite(score) && score >= 0) {
-            sanitizedScores[id] = Math.round(score);
-          }
-        }
+      const sanitizedUnlocked = sanitizeSequentialUnlockedChapters(uniqueCompleted);
+      const allowedUnlockedSet = new Set(sanitizedUnlocked);
+      const declaredUnlocked = data.unlockedChapters.filter(
+        (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n),
+      );
+      if (declaredUnlocked.some((id) => !allowedUnlockedSet.has(id))) {
+        return {
+          ok: false,
+          error:
+            'Import rejected: unlockedChapters includes locked future chapters without completed prerequisites.',
+        };
       }
 
-      const sanitizedDestruction: Record<number, number> = {};
-      if (data.bestDestructionByChapter && typeof data.bestDestructionByChapter === 'object') {
-        for (const [k, v] of Object.entries(data.bestDestructionByChapter)) {
-          const id = Number(k);
-          const pct = Number(v);
-          if (validChapterIds.has(id) && Number.isFinite(pct) && pct >= 0) {
-            sanitizedDestruction[id] = Math.min(100, Math.round(pct * 10) / 10);
-          }
-        }
-      }
+      const { valid: sanitizedAttempts, droppedCount } = sanitizeAttemptHistory(data.attemptHistory);
 
-      const sanitizedBackdrops: Record<number, string> = {};
-      if (data.selectedBackdropByChapter && typeof data.selectedBackdropByChapter === 'object') {
-        for (const [k, v] of Object.entries(data.selectedBackdropByChapter)) {
-          const id = Number(k);
-          if (validChapterIds.has(id) && typeof v === 'string' && v.startsWith('/')) {
-            sanitizedBackdrops[id] = v;
-          }
-        }
-      }
-
-      const current = get().progress;
+      const current = readLatestStoredSnapshot(get().progress);
       const highestUnlocked = sanitizedUnlocked[sanitizedUnlocked.length - 1] ?? 1;
-      const targetChapter = CHAPTERS.find((c) => c.id === highestUnlocked) ?? CHAPTERS[0];
+      const targetChapter = CHAPTER_BY_ID.get(highestUnlocked) ?? CHAPTERS[0];
 
       const merged: PlayerProgress = {
         ...current,
         schemaVersion: PROGRESS_SCHEMA_VERSION,
+        revision: (current.revision ?? 0) + 1,
         currentChapter: targetChapter.id,
         currentDynasty: targetChapter.dynastyId,
-        completedChapters: sanitizedCompleted,
+        completedChapters: uniqueCompleted,
         unlockedChapters: sanitizedUnlocked,
-        starsByChapter: sanitizedStars,
-        bestScoresByChapter: sanitizedScores,
-        bestDestructionByChapter: sanitizedDestruction,
-        selectedBackdropByChapter: sanitizedBackdrops,
-        selectedLauncher:
-          data.selectedLauncher && data.selectedLauncher in LAUNCHERS
-            ? data.selectedLauncher
-            : current.selectedLauncher,
+        seenDynastyIntros: sanitizeSeenDynastyIntros(data.seenDynastyIntros),
+        starsByChapter: sanitizeNumberRecord(data.starsByChapter, 0, 3, 0),
+        bestScoresByChapter: sanitizeNumberRecord(data.bestScoresByChapter, 0, 10_000_000, 0),
+        bestDestructionByChapter: sanitizeNumberRecord(data.bestDestructionByChapter, 0, 100, 1),
+        selectedBackdropByChapter: sanitizeBackdropsRecord(data.selectedBackdropByChapter),
+        selectedLauncher: sanitizeSelectedLauncher(data.selectedLauncher, current.selectedLauncher),
         unlockedProjectiles: getUnlockedProjectilesAtChapter(highestUnlocked),
-        totalWallsDestroyed:
-          typeof data.totalWallsDestroyed === 'number' && data.totalWallsDestroyed >= 0
-            ? Math.round(data.totalWallsDestroyed)
-            : current.totalWallsDestroyed,
-        totalTowersDestroyed:
-          typeof data.totalTowersDestroyed === 'number' && data.totalTowersDestroyed >= 0
-            ? Math.round(data.totalTowersDestroyed)
-            : current.totalTowersDestroyed,
-        totalProjectilesLaunched:
-          typeof data.totalProjectilesLaunched === 'number' && data.totalProjectilesLaunched >= 0
-            ? Math.round(data.totalProjectilesLaunched)
-            : current.totalProjectilesLaunched,
-        achievements: Array.isArray(data.achievements)
-          ? data.achievements.filter((a: unknown): a is string => typeof a === 'string')
-          : current.achievements,
-        attemptHistory: Array.isArray(data.attemptHistory)
-          ? data.attemptHistory.slice(0, 80)
+        totalWallsDestroyed: sanitizeFiniteCounter(data.totalWallsDestroyed, current.totalWallsDestroyed),
+        totalTowersDestroyed: sanitizeFiniteCounter(data.totalTowersDestroyed, current.totalTowersDestroyed),
+        totalProjectilesLaunched: sanitizeFiniteCounter(
+          data.totalProjectilesLaunched,
+          current.totalProjectilesLaunched,
+        ),
+        achievements: sanitizeAchievements(data.achievements, current.achievements),
+        attemptHistory: sanitizedAttempts.length > 0 || Array.isArray(data.attemptHistory)
+          ? sanitizedAttempts
           : current.attemptHistory,
+        settings:
+          data.settings !== undefined
+            ? sanitizeSettings(data.settings, current.settings)
+            : current.settings,
         lastPlayedDate: new Date().toISOString(),
       };
 
-      saveProgressToStorage(merged);
-      set({ progress: merged });
+      const saveRes = saveProgressToStorage(merged);
+      set({
+        progress: merged,
+        ...(saveRes.ok ? {} : { storageNotice: saveRes.notice }),
+      });
+
+      if (droppedCount > 0) {
+        return {
+          ok: true,
+          warning: `Progress imported, but ${droppedCount} malformed battle history ${
+            droppedCount === 1 ? 'entry was' : 'entries were'
+          } skipped.`,
+        };
+      }
+
       return { ok: true };
     } catch {
       return { ok: false, error: 'Could not parse JSON file. Please select a valid export.' };
     }
   },
 }));
+
+// Keep active tab progress reconciled whenever another tab writes progress or session changes.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (!event.key) return;
+    const state = useGameStore.getState();
+    const expectedKey = `${PROGRESS_PREFIX}${state.progress.accountId}`;
+    if (event.key === expectedKey && event.newValue) {
+      try {
+        const parsed = JSON.parse(event.newValue) as Partial<PlayerProgress>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const remote = migrateProgressData(
+            parsed,
+            state.progress.accountId,
+            state.progress.username,
+          );
+          const merged = mergeProgressSnapshots(state.progress, remote);
+          if (merged !== state.progress) {
+            useGameStore.setState({ progress: merged });
+          }
+        }
+      } catch {
+        // Ignore invalid cross-tab storage event payloads.
+      }
+    }
+  });
+}

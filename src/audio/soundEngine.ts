@@ -96,7 +96,7 @@ class SiegeSoundEngine {
   private ambienceNodes: AudioNode[] = [];
   private thunderTimer: number | null = null;
   private schedulerTimer: number | null = null;
-  private noiseBuffer4s: AudioBuffer | null = null;
+  private noiseBufferCache = new Map<string, AudioBuffer>();
 
   private stepIndex = 0;
   private nextStepTime = 0;
@@ -186,8 +186,11 @@ class SiegeSoundEngine {
   }
 
   private createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
-    if (durationSec === 4 && this.noiseBuffer4s) return this.noiseBuffer4s;
-    const length = Math.floor(ctx.sampleRate * durationSec);
+    const cacheKey = `${ctx.sampleRate}:${durationSec.toFixed(2)}`;
+    const cached = this.noiseBufferCache.get(cacheKey);
+    if (cached) return cached;
+
+    const length = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     let lastOut = 0;
@@ -197,9 +200,10 @@ class SiegeSoundEngine {
       lastOut = data[i];
       data[i] *= 3.2;
     }
-    if (durationSec === 4) {
-      this.noiseBuffer4s = buffer;
+    if (this.noiseBufferCache.size > 16) {
+      this.noiseBufferCache.clear();
     }
+    this.noiseBufferCache.set(cacheKey, buffer);
     return buffer;
   }
 

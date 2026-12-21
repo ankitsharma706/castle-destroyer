@@ -58,7 +58,6 @@ export interface CollisionDamageResult {
  * manifold normal, then converts kinetic energy into clamped HP damage.
  */
 function normalizedVelocity(body: Matter.Body): { x: number; y: number } {
-  // Matter.js stores body.velocity as displacement per body.deltaTime; normalize to 60Hz base delta (16.6667ms)
   const dt = (body as unknown as { deltaTime?: number }).deltaTime;
   const scale = dt && dt > 1 ? (1000 / 60) / dt : 1;
   return {

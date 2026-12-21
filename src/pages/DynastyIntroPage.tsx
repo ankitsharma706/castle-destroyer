@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowRight, SkipForward } from 'lucide-react';
+import { ArrowRight, Pause, Play, SkipForward } from 'lucide-react';
 import { ASSET_MANIFEST, getBackdropImageStyle } from '../assets/manifest';
 import { soundEngine } from '../audio/soundEngine';
-import { getDynastyById } from '../data/campaign';
+import { DYNASTIES, getDynastyById } from '../data/campaign';
 import { isChapterUnlocked, isDynastyUnlocked, useGameStore } from '../store/useGameStore';
+import { useEffectiveReducedMotion } from '../utils/useReducedMotion';
 
 /**
  * Full-screen cinematic 6-stage Dynasty Introduction sequence:
@@ -15,33 +16,45 @@ import { isChapterUnlocked, isDynastyUnlocked, useGameStore } from '../store/use
 export function DynastyIntroPage() {
   const { dynastyId } = useParams<{ dynastyId: string }>();
   const navigate = useNavigate();
+  const isKnownDynasty = Boolean(dynastyId && DYNASTIES.some((d) => d.id === dynastyId));
   const dynasty = getDynastyById(dynastyId);
   const progress = useGameStore((s) => s.progress);
   const markDynastyIntroSeen = useGameStore((s) => s.markDynastyIntroSeen);
+  const reducedMotion = useEffectiveReducedMotion();
 
   const [stage, setStage] = useState(0);
   const [galleryIndex, setGalleryIndex] = useState(0);
+  const [galleryPaused, setGalleryPaused] = useState(false);
+  const [galleryInteracting, setGalleryInteracting] = useState(false);
   const gallery = ASSET_MANIFEST.dynasties[dynasty.id].gallery;
-  const dynastyUnlocked = isDynastyUnlocked(progress, dynasty.id);
+  const dynastyUnlocked = isKnownDynasty && isDynastyUnlocked(progress, dynasty.id);
 
   useEffect(() => {
     setGalleryIndex(0);
   }, [dynasty.id]);
 
   useEffect(() => {
-    if (!dynastyUnlocked || progress.settings.reducedMotion || gallery.length <= 1) return;
+    if (
+      !dynastyUnlocked ||
+      reducedMotion ||
+      galleryPaused ||
+      galleryInteracting ||
+      gallery.length <= 1
+    ) {
+      return;
+    }
     const cycle = window.setInterval(() => {
       setGalleryIndex((idx) => (idx + 1) % gallery.length);
     }, 3600);
     return () => window.clearInterval(cycle);
-  }, [dynastyUnlocked, gallery.length, progress.settings.reducedMotion]);
+  }, [dynastyUnlocked, gallery.length, reducedMotion, galleryPaused, galleryInteracting]);
 
   useEffect(() => {
     if (!dynastyUnlocked) return;
     soundEngine.syncSettings(progress.settings);
     soundEngine.startAmbience(dynasty.audioProfile);
 
-    if (progress.settings.reducedMotion) {
+    if (reducedMotion) {
       setStage(5);
       return;
     }
@@ -57,9 +70,9 @@ export function DynastyIntroPage() {
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
     };
-  }, [dynasty.audioProfile, progress.settings]);
+  }, [dynasty.audioProfile, dynastyUnlocked, progress.settings, reducedMotion]);
 
-  if (!dynastyUnlocked) {
+  if (!isKnownDynasty || !dynastyUnlocked) {
     return <Navigate to="/campaign" replace />;
   }
 
@@ -79,9 +92,11 @@ export function DynastyIntroPage() {
   };
 
   return (
-    <div
+    <main
+      id="main-content"
+      tabIndex={-1}
       style={{ backgroundImage: 'var(--bg-gradient)' }}
-      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[var(--bg)] text-[var(--text)]"
+      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[var(--bg)] text-[var(--text)] focus:outline-none"
     >
       {/* Stage 1->2: Reveal dynasty environment with slow Ken Burns drift & gallery cycle */}
       <motion.div
@@ -118,7 +133,13 @@ export function DynastyIntroPage() {
 
       {/* Bottom Dynasty · Castle Backdrop Label & Selector */}
       {gallery.length > 0 && (
-        <div className="fixed bottom-6 left-6 z-30 flex items-center gap-3 rounded border border-[var(--panel-border)] bg-[var(--panel)]/95 px-3.5 py-2 text-xs shadow-sm">
+        <div
+          onMouseEnter={() => setGalleryInteracting(true)}
+          onMouseLeave={() => setGalleryInteracting(false)}
+          onFocusCapture={() => setGalleryInteracting(true)}
+          onBlurCapture={() => setGalleryInteracting(false)}
+          className="fixed bottom-6 left-6 z-30 flex items-center gap-3 rounded border border-[var(--panel-border)] bg-[var(--panel)]/95 px-3.5 py-2 text-xs shadow-sm"
+        >
           <div>
             <p className="font-cinzel text-[10px] font-semibold tracking-[0.18em] text-[var(--accent-2-ink)]">
               {gallery[galleryIndex]?.dynastyName}
@@ -129,10 +150,21 @@ export function DynastyIntroPage() {
           </div>
           {gallery.length > 1 && (
             <div className="flex items-center gap-1.5 pl-2">
+              <button
+                type="button"
+                onClick={() => setGalleryPaused((p) => !p)}
+                aria-pressed={galleryPaused}
+                aria-label={galleryPaused ? 'Play backdrop carousel' : 'Pause backdrop carousel'}
+                title={galleryPaused ? 'Resume slideshow' : 'Pause slideshow'}
+                className="mr-1 rounded border border-[var(--panel-border)] bg-[var(--bg)] p-1 text-[var(--text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
+              >
+                {galleryPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+              </button>
               {gallery.map((item, idx) => (
                 <button
                   key={item.src}
                   type="button"
+                  aria-current={idx === galleryIndex ? 'true' : undefined}
                   aria-label={`View ${item.castleName}`}
                   onClick={() => setGalleryIndex(idx)}
                   className={`h-2 rounded-full transition-all ${
@@ -211,6 +243,6 @@ export function DynastyIntroPage() {
           </motion.div>
         )}
       </div>
-    </div>
+    </main>
   );
 }

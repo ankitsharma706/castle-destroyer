@@ -14,7 +14,11 @@ export function HowToPlayPage() {
     >
       <TopNav />
 
-      <main className="mx-auto max-w-5xl space-y-12 px-6 pt-24 pb-16">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-5xl space-y-12 px-6 pt-24 pb-16 focus:outline-none"
+      >
         <header className="relative overflow-hidden rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/92 p-6 shadow-sm sm:p-8">
           <div className="pointer-events-none absolute inset-0">
             <img

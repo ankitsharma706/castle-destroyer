@@ -59,7 +59,7 @@ export function SettingsPage() {
     >
       <TopNav />
 
-      <main className="mx-auto max-w-3xl px-6 pt-24 pb-16">
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-3xl px-6 pt-24 pb-16 focus:outline-none">
         <p className="font-cinzel text-xs font-semibold tracking-[0.26em] text-[var(--accent-2-ink)]">PREFERENCES</p>
         <h1 className="font-manrope mt-2 text-3xl font-light text-[var(--text)]">Game Settings</h1>
         <p className="mt-2 text-sm text-[var(--text-muted)]">
@@ -84,10 +84,11 @@ export function SettingsPage() {
 
             <div>
               <div className="flex justify-between text-xs text-[var(--text-muted)]">
-                <span>Master Volume</span>
+                <label htmlFor="master-volume">Master Volume</label>
                 <span className="tabular-nums">{Math.round(settings.masterVolume * 100)}%</span>
               </div>
               <input
+                id="master-volume"
                 type="range"
                 min={0}
                 max={1}
@@ -100,10 +101,11 @@ export function SettingsPage() {
 
             <div>
               <div className="flex justify-between text-xs text-[var(--text-muted)]">
-                <span>Background Music & Ambience</span>
+                <label htmlFor="music-volume">Background Music &amp; Ambience</label>
                 <span className="tabular-nums">{Math.round(settings.musicVolume * 100)}%</span>
               </div>
               <input
+                id="music-volume"
                 type="range"
                 min={0}
                 max={1}
@@ -116,10 +118,11 @@ export function SettingsPage() {
 
             <div>
               <div className="flex justify-between text-xs text-[var(--text-muted)]">
-                <span>Sound Effects</span>
+                <label htmlFor="sfx-volume">Sound Effects</label>
                 <span className="tabular-nums">{Math.round(settings.sfxVolume * 100)}%</span>
               </div>
               <input
+                id="sfx-volume"
                 type="range"
                 min={0}
                 max={1}
@@ -141,6 +144,7 @@ export function SettingsPage() {
                     <button
                       key={theme.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => {
                         patch({ musicTheme: theme.id, muted: false });
                         soundEngine.startAmbience('princess');
@@ -178,6 +182,7 @@ export function SettingsPage() {
                 <button
                   key={q}
                   type="button"
+                  aria-pressed={settings.graphicsQuality === q}
                   onClick={() => patch({ graphicsQuality: q })}
                   className={`rounded px-3 py-1 text-xs font-medium capitalize transition-colors ${
                     settings.graphicsQuality === q
@@ -260,9 +265,11 @@ export function SettingsPage() {
         {/* Confirmed Progress Reset */}
         <section className="mt-6 rounded-lg border border-[var(--panel-border)] bg-[var(--panel)]/90 p-6 shadow-sm">
           <h2 className="font-cinzel text-base text-[var(--text)]">Campaign Reset</h2>
-          <p className="mt-1.5 text-xs text-[var(--text-muted)]">
-            Resetting clears completed chapters, stars, and best scores for the active profile only
-            and locks Chapters 02–12.
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+            Resetting permanently clears completed chapters, unlocked progression (locking Chapters
+            02–12), stars, best scores, best destruction records, achievements, battle attempt
+            history, launcher and backdrop selections, and destruction statistics for the active
+            profile while keeping audio and display preferences intact.
           </p>
 
           {!confirmReset ? (

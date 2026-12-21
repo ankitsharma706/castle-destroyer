@@ -31,6 +31,7 @@ import {
   SiegeHudSnapshot,
 } from '../engine/SiegeEngine';
 import { isCampaignComplete, isChapterUnlocked, useGameStore } from '../store/useGameStore';
+import { useEffectiveReducedMotion } from '../utils/useReducedMotion';
 
 interface DecisionAssessmentResult {
   model: string;
@@ -74,23 +75,32 @@ export function GameplayPage() {
   const { chapterId } = useParams<{ chapterId: string }>();
   const navigate = useNavigate();
 
-  const id = Math.max(1, Math.min(12, Number(chapterId) || 1));
-  const chapter = getChapterById(id);
+  const parsedChapterId =
+    chapterId && /^[1-9]\d*$/.test(chapterId) ? Number.parseInt(chapterId, 10) : NaN;
+  const isValidRouteId =
+    Number.isInteger(parsedChapterId) && parsedChapterId >= 1 && parsedChapterId <= CHAPTERS.length;
+  const chapter = getChapterById(isValidRouteId ? parsedChapterId : 1);
   const dynasty = getDynastyById(chapter.dynastyId);
 
   const progress = useGameStore((s) => s.progress);
   const recordChapterAttempt = useGameStore((s) => s.recordChapterAttempt);
   const updateSettings = useGameStore((s) => s.updateSettings);
   const setSelectedLauncher = useGameStore((s) => s.setSelectedLauncher);
+  const reducedMotion = useEffectiveReducedMotion();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<SiegeEngine | null>(null);
+  const pauseModalRef = useRef<HTMLDivElement | null>(null);
+  const resumeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const activeRunTokenRef = useRef(0);
+  const assessmentAbortRef = useRef<AbortController | null>(null);
 
   const [runNonce, setRunNonce] = useState(0);
   const [showTrajectory, setShowTrajectory] = useState(true);
   const [objectivesOpen, setObjectivesOpen] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() => Boolean(typeof document !== 'undefined' && document.fullscreenElement));
   const [dynastyConqueredTransition, setDynastyConqueredTransition] = useState<string | null>(null);
 
   const initialAmmoTotal = Object.values(chapter.ammo).reduce((a, b) => a + (b ?? 0), 0);
@@ -137,8 +147,9 @@ export function GameplayPage() {
 
   const [assessment, setAssessment] = useState<DecisionAssessmentResult | null>(null);
   const [assessmentLoading, setAssessmentLoading] = useState(false);
+  const [assessmentError, setAssessmentError] = useState<string | null>(null);
 
-  const canPlayChapter = isChapterUnlocked(progress, chapter.id);
+  const canPlayChapter = isValidRouteId && isChapterUnlocked(progress, chapter.id);
 
   // Sync audio & ambience only when chapter is legitimately unlocked
   useEffect(() => {
@@ -148,13 +159,19 @@ export function GameplayPage() {
   }, [canPlayChapter, dynasty.audioProfile, progress.settings]);
 
   const requestTacticalAssessment = useCallback(
-    async (result: SiegeCompletionPayload) => {
+    async (result: SiegeCompletionPayload, expectedRunToken: number) => {
+      assessmentAbortRef.current?.abort();
+      const controller = new AbortController();
+      assessmentAbortRef.current = controller;
+
       setAssessment(null);
+      setAssessmentError(null);
       setAssessmentLoading(true);
       try {
         const res = await fetch('/api/siege-assessment', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             dynastyName: dynasty.name,
             chapterNumber: chapter.id,
@@ -173,14 +190,37 @@ export function GameplayPage() {
             projectilesFiredByType: result.projectilesFiredByType,
           }),
         });
+        if (controller.signal.aborted || expectedRunToken !== activeRunTokenRef.current) return;
         if (res.ok) {
           const data = await res.json();
-          setAssessment(data as DecisionAssessmentResult);
+          if (!controller.signal.aborted && expectedRunToken === activeRunTokenRef.current) {
+            setAssessment(data as DecisionAssessmentResult);
+          }
+        } else {
+          let errMsg = 'Tactical rubric evaluation is currently unavailable.';
+          try {
+            const errJson = (await res.json()) as { error?: string };
+            if (errJson?.error) errMsg = errJson.error;
+          } catch {
+            // Keep generic error message when response body is non-JSON.
+          }
+          if (!controller.signal.aborted && expectedRunToken === activeRunTokenRef.current) {
+            setAssessmentError(errMsg);
+          }
         }
-      } catch {
-        // Optional rubric endpoint when server API key is not configured
+      } catch (err) {
+        if (
+          (err instanceof DOMException && err.name === 'AbortError') ||
+          controller.signal.aborted ||
+          expectedRunToken !== activeRunTokenRef.current
+        ) {
+          return;
+        }
+        setAssessmentError('Unable to reach the tactical rubric service. You can retry below.');
       } finally {
-        setAssessmentLoading(false);
+        if (!controller.signal.aborted && expectedRunToken === activeRunTokenRef.current) {
+          setAssessmentLoading(false);
+        }
       }
     },
     [chapter, dynasty.name],
@@ -192,22 +232,30 @@ export function GameplayPage() {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    activeRunTokenRef.current += 1;
+    const runToken = activeRunTokenRef.current;
+    assessmentAbortRef.current?.abort();
+
     setCompletion(null);
     setSaveMeta(null);
     setAssessment(null);
+    setAssessmentError(null);
+    setAssessmentLoading(false);
     setObjectivesOpen(false);
     setDynastyConqueredTransition(null);
 
-    const selectedBackdrop = useGameStore.getState().progress.selectedBackdropByChapter[chapter.id];
-    const selectedLauncher = useGameStore.getState().progress.selectedLauncher;
+    const storeProgress = useGameStore.getState().progress;
+    const selectedBackdrop = storeProgress.selectedBackdropByChapter[chapter.id];
+    const selectedLauncher = storeProgress.selectedLauncher;
     const engine = new SiegeEngine(
       canvas,
       chapter,
-      useGameStore.getState().progress.settings,
+      { ...storeProgress.settings, reducedMotion },
       (snapshot) => {
         setHud(snapshot);
       },
       (result) => {
+        if (runToken !== activeRunTokenRef.current) return;
         setCompletion(result);
         const saved = recordChapterAttempt({
           chapterId: chapter.id,
@@ -226,7 +274,7 @@ export function GameplayPage() {
           newlyUnlockedDynasty: saved.newlyUnlockedDynasty,
           newBestScore: saved.newBestScore,
         });
-        requestTacticalAssessment(result);
+        requestTacticalAssessment(result, runToken);
       },
       selectedBackdrop,
       selectedLauncher,
@@ -238,6 +286,8 @@ export function GameplayPage() {
     window.addEventListener('resize', handleResize);
 
     return () => {
+      activeRunTokenRef.current += 1;
+      assessmentAbortRef.current?.abort();
       window.removeEventListener('resize', handleResize);
       engine.destroy();
       engineRef.current = null;
@@ -245,8 +295,50 @@ export function GameplayPage() {
   }, [canPlayChapter, chapter, runNonce, recordChapterAttempt, requestTacticalAssessment]);
 
   useEffect(() => {
-    engineRef.current?.updateSettings(progress.settings);
-  }, [progress.settings]);
+    engineRef.current?.updateSettings({ ...progress.settings, reducedMotion });
+  }, [progress.settings, reducedMotion]);
+
+  useEffect(() => {
+    const syncFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', syncFs);
+    return () => document.removeEventListener('fullscreenchange', syncFs);
+  }, []);
+
+  // Accessible dialog focus management for Pause modal
+  useEffect(() => {
+    const modalOpen = hud.isPaused && !completion;
+    if (!modalOpen) {
+      if (previousFocusRef.current) {
+        previousFocusRef.current.focus();
+        previousFocusRef.current = null;
+      }
+      return;
+    }
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    resumeBtnRef.current?.focus();
+
+    const handleFocusTrap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !pauseModalRef.current) return;
+      const focusables = pauseModalRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleFocusTrap);
+    return () => document.removeEventListener('keydown', handleFocusTrap);
+  }, [hud.isPaused, completion]);
 
   useEffect(() => {
     engineRef.current?.setShowTrajectory(showTrajectory);
@@ -264,14 +356,21 @@ export function GameplayPage() {
       const eng = engineRef.current;
       if (!eng) return;
 
-      if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const isControlFocused =
+        target !== null &&
+        target !== document.body &&
+        target !== canvasRef.current &&
+        Boolean(target.closest('button, input, select, textarea, a, [role="button"], [contenteditable="true"]'));
+
+      if (e.key === 'Escape' || ((e.key === 'p' || e.key === 'P') && !isControlFocused)) {
         e.preventDefault();
         eng.setPaused(!hud.isPaused);
+      } else if (hud.isPaused || isControlFocused) {
+        return;
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         setRunNonce((n) => n + 1);
-      } else if (hud.isPaused) {
-        return;
       } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
         e.preventDefault();
         eng.adjustAim(2, 0);
@@ -412,6 +511,8 @@ export function GameplayPage() {
             <button
               type="button"
               onClick={() => setObjectivesOpen((v) => !v)}
+              aria-expanded={objectivesOpen}
+              aria-controls="hud-objectives-popover"
               className="inline-flex items-center gap-1 rounded border border-[var(--panel-border)] bg-[var(--bg)] px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[var(--text)] uppercase transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
             >
               <Target className="h-3 w-3 text-[var(--accent)]" />
@@ -424,7 +525,10 @@ export function GameplayPage() {
             </button>
 
             {objectivesOpen && (
-              <div className="absolute top-full left-0 z-30 mt-2 w-76 rounded border border-[var(--panel-border)] bg-[var(--panel)] p-3 text-xs shadow-xl">
+              <div
+                id="hud-objectives-popover"
+                className="absolute top-full left-0 z-30 mt-2 w-76 rounded border border-[var(--panel-border)] bg-[var(--panel)] p-3 text-xs shadow-xl"
+              >
                 <p className="mb-2 text-[10px] font-semibold tracking-[0.16em] text-[var(--accent-2-ink)] uppercase">
                   Mandatory Siege Objectives
                 </p>
@@ -532,7 +636,9 @@ export function GameplayPage() {
             <button
               type="button"
               onClick={() => engineRef.current?.setPaused(!hud.isPaused)}
-              title="Pause (P / Esc)"
+              aria-pressed={hud.isPaused}
+              aria-label={hud.isPaused ? 'Resume Siege' : 'Pause Siege'}
+              title={hud.isPaused ? 'Resume (P / Esc)' : 'Pause (P / Esc)'}
               className="rounded p-1.5 text-[var(--text)] transition-colors hover:bg-[var(--panel)] hover:text-[var(--accent)]"
             >
               {hud.isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
@@ -540,6 +646,7 @@ export function GameplayPage() {
             <button
               type="button"
               onClick={handleRestart}
+              aria-label="Restart Chapter"
               title="Restart Chapter (R)"
               className="rounded p-1.5 text-[var(--text)] transition-colors hover:bg-[var(--panel)] hover:text-[var(--accent)]"
             >
@@ -548,7 +655,9 @@ export function GameplayPage() {
             <button
               type="button"
               onClick={() => updateSettings({ muted: !progress.settings.muted })}
-              title="Toggle Sound"
+              aria-pressed={progress.settings.muted}
+              aria-label={progress.settings.muted ? 'Unmute Sound' : 'Mute Sound'}
+              title={progress.settings.muted ? 'Unmute Sound' : 'Mute Sound'}
               className="rounded p-1.5 text-[var(--text)] transition-colors hover:bg-[var(--panel)] hover:text-[var(--accent)]"
             >
               {progress.settings.muted ? (
@@ -560,7 +669,9 @@ export function GameplayPage() {
             <button
               type="button"
               onClick={toggleFullscreen}
-              title="Toggle Fullscreen"
+              aria-pressed={isFullscreen}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
               className="rounded p-1.5 text-[var(--text)] transition-colors hover:bg-[var(--panel)] hover:text-[var(--accent)]"
             >
               {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
@@ -570,9 +681,26 @@ export function GameplayPage() {
       </header>
 
       {/* Unobstructed Framed Canvas Arena */}
-      <div className="relative mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-hidden border-x border-[var(--panel-border)]/50 bg-[var(--bg)]">
-        <canvas ref={canvasRef} className="block h-full w-full touch-none" />
-      </div>
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="relative mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-hidden border-x border-[var(--panel-border)]/50 bg-[var(--bg)] focus:outline-none"
+      >
+        <canvas
+          ref={canvasRef}
+          tabIndex={0}
+          role="img"
+          aria-label={`Siege simulation canvas for Chapter ${chapter.code} ${chapter.title}. Launch angle ${hud.angleDeg} degrees, power ${hud.powerPercent} percent, ${hud.totalAmmoRemaining} shots remaining, ${hud.blocksRemaining} of ${hud.blocksTotal} blocks standing.`}
+          className="block h-full w-full touch-none focus:outline-none"
+        />
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          Chapter {chapter.code} {chapter.title}: {hud.destructionPercent.toFixed(1)} percent
+          destruction of {hud.requiredDestructionPercent} percent required. Score{' '}
+          {hud.score.toLocaleString()} of {hud.requiredScore.toLocaleString()} required.{' '}
+          {hud.blocksRemaining} structural components remaining.
+          {hud.allObjectivesMet ? ' All mandatory siege objectives satisfied.' : ''}
+        </div>
+      </main>
 
       {/* BOTTOM HUD DOCK: Bottom-Left (Projectile Inventory), Bottom-Center (Angle/Power/Trajectory), Bottom-Right (LAUNCH) */}
       <div className="z-20 border-t border-[var(--panel-border)] bg-[var(--panel)] px-3 py-2 sm:px-5">
@@ -589,6 +717,7 @@ export function GameplayPage() {
                   <button
                     key={pid}
                     type="button"
+                    aria-pressed={selected}
                     disabled={!unlocked || count <= 0 || hud.isFinished}
                     onClick={() => engineRef.current?.selectProjectile(pid)}
                     title={
@@ -643,6 +772,7 @@ export function GameplayPage() {
                   <button
                     key={lid}
                     type="button"
+                    aria-pressed={active}
                     disabled={hud.hasFiredFirstShot || hud.isFinished}
                     onClick={() => handleLauncherChange(lid)}
                     title={
@@ -694,6 +824,7 @@ export function GameplayPage() {
 
             <button
               type="button"
+              aria-pressed={showTrajectory}
               onClick={() => setShowTrajectory((v) => !v)}
               className="inline-flex items-center gap-1.5 rounded border border-[var(--panel-border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--bg)]"
             >
@@ -716,16 +847,25 @@ export function GameplayPage() {
 
       {/* Pause Modal */}
       {hud.isPaused && !completion && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--text)]/55 px-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-sm rounded-lg border-2 border-[var(--panel-border)] bg-[var(--panel)] p-7 text-center shadow-2xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pause-dialog-title"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--text)]/55 px-4 backdrop-blur-[2px]"
+        >
+          <div
+            ref={pauseModalRef}
+            className="w-full max-w-sm rounded-lg border-2 border-[var(--panel-border)] bg-[var(--panel)] p-7 text-center shadow-2xl"
+          >
             <p className="font-cinzel text-xs font-semibold tracking-[0.28em] text-[var(--accent-2-ink)]">SIEGE PAUSED</p>
-            <h2 className="font-cinzel mt-2 text-2xl text-[var(--text)]">{chapter.title}</h2>
+            <h2 id="pause-dialog-title" className="font-cinzel mt-2 text-2xl text-[var(--text)]">{chapter.title}</h2>
             <p className="mt-2 text-xs text-[var(--text-muted)]">
               Hover any castle component to inspect its structural health. Drag near the trebuchet or
               use Arrow keys + Space to fire.
             </p>
             <div className="mt-6 flex flex-col gap-2.5">
               <button
+                ref={resumeBtnRef}
                 type="button"
                 onClick={() => engineRef.current?.setPaused(false)}
                 className="w-full rounded border border-[var(--panel-border)] bg-[var(--accent)] py-3 text-xs font-semibold tracking-[0.16em] text-[var(--bg)] uppercase transition-colors hover:bg-[var(--accent-hover)]"
@@ -882,13 +1022,28 @@ export function GameplayPage() {
             )}
 
             {/* Optional Calibrated Tactical Rubric Evaluation when server key is active */}
-            {(assessmentLoading || assessment) && (
+            {(assessmentLoading || assessment || assessmentError) && (
               <div className="mt-4 rounded border border-[var(--panel-border)]/75 bg-[var(--bg)]/80 p-3.5 text-xs">
                 <p className="text-[10px] font-semibold tracking-[0.16em] text-[var(--accent-2-ink)] uppercase">
                   Siege Commander Tactical Rubric
                 </p>
                 {assessmentLoading ? (
                   <p className="mt-1.5 text-[var(--text-muted)]">Evaluating structural cascade telemetry...</p>
+                ) : assessmentError ? (
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[var(--danger)]">{assessmentError}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (completion) {
+                          requestTacticalAssessment(completion, activeRunTokenRef.current);
+                        }
+                      }}
+                      className="rounded border border-[var(--panel-border)] bg-[var(--panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:bg-[var(--accent)] hover:text-[var(--bg)]"
+                    >
+                      Retry Assessment
+                    </button>
+                  </div>
                 ) : (
                   assessment && (
                     <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">

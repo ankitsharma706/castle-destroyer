@@ -40,6 +40,12 @@ export function AuthPage() {
         setSession(res.session);
         navigate('/campaign');
       }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to sign in right now. Ensure browser storage and Web Crypto are enabled.',
+      );
     } finally {
       setBusy(false);
     }
@@ -63,14 +69,24 @@ export function AuthPage() {
         setSession(res.session);
         navigate('/dynasty/princess/intro');
       }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to complete registration. Ensure browser storage and Web Crypto are enabled.',
+      );
     } finally {
       setBusy(false);
     }
   };
 
   const handleGuest = () => {
-    enterGuestMode();
-    navigate('/campaign');
+    try {
+      enterGuestMode();
+      navigate('/campaign');
+    } catch {
+      setError('Unable to initialize a guest session in this browser.');
+    }
   };
 
   return (
@@ -96,7 +112,11 @@ export function AuthPage() {
         <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)]/90 via-transparent to-[var(--bg)]/50" />
       </div>
 
-      <main className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 items-center justify-center px-6 pt-24 pb-12 lg:justify-between lg:px-12">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 items-center justify-center px-6 pt-24 pb-12 lg:justify-between lg:px-12 focus:outline-none"
+      >
         {/* Left Atmospheric Column */}
         <div className="hidden max-w-lg lg:block">
           <p className="font-cinzel text-xs font-semibold tracking-[0.3em] text-[var(--accent-2-ink)]">
@@ -117,7 +137,7 @@ export function AuthPage() {
             </div>
             <p className="mt-2">
               Credentials are verified exclusively in your browser using the Web Crypto API with
-              per-account salted PBKDF2 (SHA-256, 100,000 iterations). Plaintext passwords are never
+              per-account salted PBKDF2 (SHA-256, 600,000 iterations). Plaintext passwords are never
               stored, and no external authentication server or database is used.
             </p>
           </div>

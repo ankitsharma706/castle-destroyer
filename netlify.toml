@@ -1,6 +1,13 @@
 [build]
   command = "npm run build"
   publish = "dist"
+  functions = "netlify/functions"
+
+[[redirects]]
+  from = "/api/siege-assessment"
+  to = "/.netlify/functions/siege-assessment"
+  status = 200
+  force = true
 
 # SPA client-side routing fallback for React Router (BrowserRouter)
 [[redirects]]

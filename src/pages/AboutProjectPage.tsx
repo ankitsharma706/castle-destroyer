@@ -8,7 +8,11 @@ export function AboutProjectPage() {
     >
       <TopNav />
 
-      <main className="mx-auto max-w-5xl space-y-12 px-6 pt-24 pb-20">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto max-w-5xl space-y-12 px-6 pt-24 pb-20 focus:outline-none"
+      >
         {/* Academic Title Header */}
         <header className="border-b border-[var(--panel-border)] pb-8">
           <p className="font-cinzel text-xs font-semibold tracking-[0.28em] text-[var(--accent-2-ink)]">
